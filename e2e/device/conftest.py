@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 
-from harness import PACKAGE, RECEIVER, REPO_ROOT, SENDER
+from harness import LOCAL_TEST_SECONDS, PACKAGE, RECEIVER, REPO_ROOT, SENDER
 from harness.adb import Adb, app_failures
 from harness.audio import AudioCapture, CaptureError
 from harness.backend import TestBackend
@@ -88,17 +88,18 @@ def phone(adb, installed, backend, artifacts) -> Phone:
 
 @pytest.fixture(scope="session")
 def capture_verified(phone, capture, artifacts) -> None:
-    """Prove the capture path hears the alarm before trusting any negative result.
-    A failure here is an infrastructure ERROR, not a test failure and never a pass."""
+    """Prove the capture path hears the alarm start and stop before trusting any negative result.
+    Uses no UI beyond the start button, so UI timing cannot fail it. A failure here is an
+    infrastructure ERROR, not a test failure and never a pass."""
     try:
         capture.require_healthy()
         t0 = time.time()
         phone.start_local_test_alarm()
         onset = capture.wait_for_alarm(after=t0, timeout=15)
-        phone.dismiss_via_notification()
-        capture.wait_for_stop(after=onset.epoch, timeout=5)
+        capture.wait_for_stop(after=onset.epoch, timeout=LOCAL_TEST_SECONDS + 5)
     except (AssertionError, CaptureError) as exc:
         capture.save(artifacts / "capture-baseline-failure.wav")
+        (artifacts / "capture-baseline-failure.logcat.txt").write_text(phone.adb.logcat())
         raise CaptureError(f"audio capture baseline failed: {exc}") from exc
     finally:
         phone.restore()

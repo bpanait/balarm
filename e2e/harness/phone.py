@@ -80,21 +80,26 @@ class Phone:
         facts["alarm_volume_before"] = self.adb.stream_volume()
         return facts
 
-    def dismiss_via_notification(self) -> float:
-        """Tap Dismiss on the alarm notification (on the lock screen if locked). Returns tap time."""
+    def dismiss_via_notification(self, timeout: float = 8) -> float:
+        """Tap Dismiss on the alarm notification (on the lock screen if locked). Returns tap time.
+        Each UI dump takes seconds on a slow emulator, so open the shade first and poll."""
+        start = time.time()
         if self.adb.wakefulness() != "Awake":
             self.adb.wake()
         self.adb.expand_notifications()
-        deadline = time.time() + 10
         while True:
-            node = find_node(self.adb.ui_nodes(), "Dismiss")
+            nodes = self.adb.ui_nodes()
+            node = find_node(nodes, "Dismiss")
             if node:
                 t = time.time()
                 self.adb.tap(*node.center)
                 return t
-            if time.time() >= deadline:
-                raise DeviceStateError(f"alarm notification with a Dismiss action not found; {self.adb.describe_screen()}")
-            time.sleep(0.5)
+            if time.time() - start >= timeout:
+                raise DeviceStateError(
+                    f"alarm notification with a Dismiss action not found after {time.time() - start:.1f}s; "
+                    f"{self.adb.describe_screen(nodes)}"
+                )
+            self.adb.expand_notifications()
 
     def restore(self) -> None:
         """Back to a known baseline. Every step tolerates the state already being restored."""

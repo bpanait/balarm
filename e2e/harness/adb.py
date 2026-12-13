@@ -236,7 +236,7 @@ class Adb:
         path = "/sdcard/balarm_ui.xml"
         last = ""
         for _ in range(retries):
-            last = self.shell(f"rm -f {path}; uiautomator dump {path} 2>&1; cat {path} 2>/dev/null", check=False)
+            last = self.shell(f"rm -f {path}; uiautomator dump --compressed {path} 2>&1; cat {path} 2>/dev/null", check=False)
             if "<hierarchy" in last:
                 return parse_ui_nodes(last)
             time.sleep(1)

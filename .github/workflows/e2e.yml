@@ -158,6 +158,14 @@ jobs:
             grep -i -E "balarm|AndroidRuntime|FATAL" "$f" | tail -n 200 || true
             echo "::endgroup::"
           done
+          if [ -e "$ARTIFACTS/logcat-full.txt" ]; then
+            echo "::group::logcat-full.txt (app tags, crashes, ANRs)"
+            grep -E " Balarm|BALARM_|AndroidRuntime|ANR in" "$ARTIFACTS/logcat-full.txt" | tail -n 300 || true
+            echo "::endgroup::"
+          fi
+          if [ -e "$ARTIFACTS/adb.log" ]; then
+            echo "::group::adb.log (last 150 commands)"; tail -n 150 "$ARTIFACTS/adb.log" | cut -c 1-300; echo "::endgroup::"
+          fi
           if [ -e "$ARTIFACTS/metrics.jsonl" ]; then
             echo "::group::metrics.jsonl"; cat "$ARTIFACTS/metrics.jsonl"; echo "::endgroup::"
           fi

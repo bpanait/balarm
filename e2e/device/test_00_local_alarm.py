@@ -4,9 +4,8 @@ from __future__ import annotations
 
 import time
 
+from harness import LOCAL_TEST_SECONDS
 from harness.signal import PERIOD_SECONDS
-
-LOCAL_TEST_SECONDS = 10  # AlarmForegroundService.LOCAL_TEST_DURATION_MS
 
 
 def test_silence_while_idle(clean_phone, capture, capture_verified, record):
