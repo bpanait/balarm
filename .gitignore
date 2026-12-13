@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.pytest_cache/
+/backend/build/
+
+# Android / Gradle
+.gradle/
+build/
+local.properties
+*.iml
+.idea/
+.kotlin/
+captures/
+*.keystore
+*.jks
+
+# Secrets: never commit Firebase or service credentials
+google-services.json
+*service-account*.json
+*.credentials.json
+
+# Test artifacts
+/e2e/artifacts/
+/e2e/.generated/
+*.db
+*.db-wal
+*.db-shm
