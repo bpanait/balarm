@@ -2,7 +2,6 @@ name: E2E (emulator)
 
 on:
   push:
-    branches: [main]
     paths:
       - "android/**"
       - "backend/**"

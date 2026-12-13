@@ -33,8 +33,8 @@ The E2E suite asserts on the emulator's virtual speaker output, never on the app
 playback started. A broken capture path is reported as an infrastructure **error**, not a pass.
 Local-alarm tests run without Firebase; the remote-alarm tests are skipped until the secrets below exist.
 
-The E2E workflow runs on pushes to `main`, on pull requests and on demand (**Actions → E2E (emulator) →
-Run workflow**, with an optional `pytest -k` filter). `scripts/start-emulator.sh` boots the emulator with
+The E2E workflow runs on pushes that touch the app, backend or harness, and on demand (**Actions →
+E2E (emulator) → Run workflow**, with an optional `pytest -k` filter). `scripts/start-emulator.sh` boots the emulator with
 bounded waits and prints its log if it exits or stalls.
 
 ## Firebase test project (needed for the FCM tests)
