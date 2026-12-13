@@ -27,6 +27,11 @@ class MainActivity : Activity() {
     private lateinit var receptionButton: Button
     private val config by lazy { LocalConfig(this) }
 
+    /** Enrollment link awaiting the user's answer. Kept across recreation (rotation, config or
+     *  ApplicationInfo changes), which destroys the dialog together with the old activity. */
+    private var pendingLink: String? = null
+    private var dialog: AlertDialog? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val pad = (16 * resources.displayMetrics.density).toInt()
@@ -77,13 +82,31 @@ class MainActivity : Activity() {
             insets
         }
         setContentView(scroll)
-        handleIntent(intent)
+
+        // A recreated activity gets its original intent again: only a fresh launch reads it.
+        pendingLink = if (savedInstanceState == null) enrollmentLinkOf(intent) else savedInstanceState.getString(KEY_PENDING_LINK)
+        pendingLink?.let { showEnrollmentPrompt(it) }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        handleIntent(intent)
+        enrollmentLinkOf(intent)?.let {
+            pendingLink = it
+            showEnrollmentPrompt(it)
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(KEY_PENDING_LINK, pendingLink)
+    }
+
+    override fun onDestroy() {
+        dialog?.setOnDismissListener(null)
+        dialog?.dismiss()
+        dialog = null
+        super.onDestroy()
     }
 
     override fun onResume() {
@@ -91,31 +114,36 @@ class MainActivity : Activity() {
         refresh()
     }
 
-    private fun handleIntent(intent: Intent?) {
-        val data = intent?.data ?: return
-        if (data.scheme != "balarm" || data.host != "enroll") return
-        intent.data = null // do not re-prompt on rotation
-        val link = EnrollmentLinkParser.parse(data.toString())
-        if (link == null) {
-            AlertDialog.Builder(this).setTitle("Invalid enrollment link").setPositiveButton("OK", null).show()
-            return
+    private fun enrollmentLinkOf(intent: Intent?): String? {
+        val data = intent?.data ?: return null
+        return if (data.scheme == "balarm" && data.host == "enroll") data.toString() else null
+    }
+
+    private fun showEnrollmentPrompt(raw: String) {
+        dialog?.setOnDismissListener(null)
+        dialog?.dismiss()
+        val link = EnrollmentLinkParser.parse(raw)
+        val builder = if (link == null) {
+            AlertDialog.Builder(this).setTitle("Invalid enrollment link").setPositiveButton("OK", null)
+        } else {
+            val current = config.enrollment()
+            val replacing = if (current != null) "\n\nThis replaces the current enrollment (${current.deviceId})." else ""
+            AlertDialog.Builder(this)
+                .setTitle("Enroll this phone?")
+                .setMessage(
+                    "Device: ${link.deviceId}\nServer: ${link.serverUrl}\n" +
+                        "May ring this phone: ${link.peers.joinToString().ifEmpty { "nobody" }}$replacing"
+                )
+                .setPositiveButton("Enroll") { _, _ ->
+                    config.saveEnrollment(link)
+                    Registration.requestPushRegistration(this)
+                    Registration.scheduleUpload(this)
+                    refresh()
+                }
+                .setNegativeButton("Cancel", null)
         }
-        val current = config.enrollment()
-        val replacing = if (current != null) "\n\nThis replaces the current enrollment (${current.deviceId})." else ""
-        AlertDialog.Builder(this)
-            .setTitle("Enroll this phone?")
-            .setMessage(
-                "Device: ${link.deviceId}\nServer: ${link.serverUrl}\n" +
-                    "May ring this phone: ${link.peers.joinToString().ifEmpty { "nobody" }}$replacing"
-            )
-            .setPositiveButton("Enroll") { _, _ ->
-                config.saveEnrollment(link)
-                Registration.requestPushRegistration(this)
-                Registration.scheduleUpload(this)
-                refresh()
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
+        // Any answer, Back or an outside tap settles the prompt; recreation does not.
+        dialog = builder.setOnDismissListener { pendingLink = null; dialog = null }.show()
     }
 
     private fun refresh() {
@@ -153,5 +181,9 @@ class MainActivity : Activity() {
         text = label
         isAllCaps = false
         setOnClickListener { onClick() }
+    }
+
+    private companion object {
+        const val KEY_PENDING_LINK = "pending_enrollment_link"
     }
 }

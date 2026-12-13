@@ -19,7 +19,7 @@ from pathlib import Path
 import pytest
 
 from harness import PACKAGE, RECEIVER, REPO_ROOT, SENDER
-from harness.adb import Adb
+from harness.adb import Adb, app_failures
 from harness.audio import AudioCapture, CaptureError
 from harness.backend import TestBackend
 from harness.phone import Phone
@@ -123,10 +123,14 @@ def record(request, artifacts, adb, capture):
     yield data
     data["finished"] = time.time()
     safe = re.sub(r"[^A-Za-z0-9_.-]+", "_", request.node.name)
-    (artifacts / f"{safe}.logcat.txt").write_text(adb.logcat())
+    logcat = adb.logcat()
+    (artifacts / f"{safe}.logcat.txt").write_text(logcat)
+    data["app_failures"] = app_failures(logcat, PACKAGE)
     capture.save(artifacts / f"{safe}.wav", data["started"], data["finished"])
     with open(artifacts / "metrics.jsonl", "a") as f:
         f.write(json.dumps(data, default=str) + "\n")
+    if data["app_failures"]:
+        pytest.fail(f"{PACKAGE} crashed or stopped responding: {data['app_failures']}")
 
 
 @pytest.fixture

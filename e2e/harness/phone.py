@@ -38,7 +38,8 @@ class Phone:
                 return
             if time.time() >= deadline:
                 raise DeviceStateError(f"text containing {fragment!r} not shown; {self.adb.describe_screen()}")
-            time.sleep(0.5)
+            if not self.adb.dismiss_foreign_dialogs():
+                time.sleep(0.5)
 
     def enroll(self, link: str) -> None:
         self.adb.wake_and_unlock()

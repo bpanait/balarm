@@ -16,6 +16,8 @@ import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import PACKAGE
+
 STREAM_ALARM = 4
 RINGER_MODES = {"SILENT": 0, "VIBRATE": 1, "NORMAL": 2}
 
@@ -81,6 +83,31 @@ def parse_ui_nodes(xml_text: str) -> list[UiNode]:
     return nodes
 
 
+def parse_blocking_dialog(focus: str) -> tuple[str, str] | None:
+    """('Not Responding'|'Error', package) when the focused window is a system ANR/crash dialog."""
+    m = re.search(r"Application (Not Responding|Error): ([\w.]+)", focus)
+    return (m.group(1), m.group(2)) if m else None
+
+
+def app_failures(logcat_text: str, package: str) -> list[str]:
+    """Crashes and ANRs of `package` in a threadtime logcat dump."""
+    found = []
+    lines = logcat_text.splitlines()
+    for i, line in enumerate(lines):
+        if f"ANR in {package}" in line:
+            found.append(line.strip())
+        elif "FATAL EXCEPTION" in line:
+            # threadtime: date time pid tid level tag: message. "Process:" follows from the same pid.
+            pid = line.split()[2] if len(line.split()) > 2 else None
+            for nxt in lines[i + 1 : i + 6]:
+                fields = nxt.split()
+                if len(fields) > 2 and fields[2] == pid and "Process: " in nxt:
+                    if f"Process: {package}," in nxt:
+                        found.append(line.strip())
+                    break
+    return found
+
+
 def find_node(nodes: list[UiNode], label: str) -> UiNode | None:
     """Exact text or content-description match, case-insensitive (buttons may be upper-cased)."""
     want = label.casefold()
@@ -137,6 +164,10 @@ class Adb:
         self.shell("settings put system haptic_feedback_enabled 0")
         self.shell("settings put secure screensaver_enabled 0", check=False)
         self.shell("settings put system screen_off_timeout 1800000")
+        # Slow emulators show "System UI isn't responding" and similar dialogs over everything.
+        # Our own app's ANRs and crashes are still caught from logcat (see app_failures).
+        self.shell("settings put global hide_error_dialogs 1", check=False)
+        self.dismiss_foreign_dialogs()
 
     def install(self, apk: Path) -> None:
         self.run("install", "-r", "-g", str(apk), timeout=300)
@@ -194,7 +225,29 @@ class Adb:
                 return
             if time.time() >= deadline:
                 raise DeviceStateError(f"no on-screen element labelled {label!r}; {self.describe_screen(nodes)}")
-            time.sleep(0.5)
+            if not self.dismiss_foreign_dialogs():
+                time.sleep(0.5)
+
+    def dismiss_foreign_dialogs(self, own_package: str = PACKAGE) -> list[str]:
+        """Close ANR/crash dialogs of other apps. One for our own app is a failure, never dismissed."""
+        dismissed = []
+        for _ in range(5):
+            dialog = parse_blocking_dialog(self.focused_window())
+            if dialog is None:
+                break
+            kind, package = dialog
+            if package == own_package:
+                raise DeviceStateError(f"{own_package}: Application {kind} dialog is showing")
+            nodes = self.ui_nodes()
+            button = find_node(nodes, "Wait") or find_node(nodes, "Close app") or find_node(nodes, "OK")
+            if button:
+                self.tap(*button.center)
+            else:
+                self.keyevent("KEYCODE_BACK")
+            dismissed.append(f"{kind}: {package}")
+            self._log(f"dismissed system dialog: {kind}: {package}")
+            time.sleep(1)
+        return dismissed
 
     def screenshot(self, path: Path) -> None:
         proc = subprocess.run([self.adb, "-s", self.serial, "exec-out", "screencap", "-p"], capture_output=True, timeout=30)
