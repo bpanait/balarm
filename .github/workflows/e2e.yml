@@ -2,6 +2,7 @@ name: E2E (emulator)
 
 on:
   push:
+    branches: [main]
     paths:
       - "android/**"
       - "backend/**"
@@ -72,12 +73,14 @@ jobs:
           fi
 
       - name: Android SDK, emulator and system image
+        timeout-minutes: 15
         run: |
           scripts/install-android-sdk.sh --emulator | tee "$ARTIFACTS/sdk-versions.txt"
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           echo "$ANDROID_HOME/emulator" >> "$GITHUB_PATH"
 
       - name: Build E2E APK
+        timeout-minutes: 15
         working-directory: android
         run: ./gradlew --no-daemon :app:assembleE2e
 
@@ -87,6 +90,7 @@ jobs:
       # Headless runners have no sound server. A PulseAudio null sink gives the emulator a
       # real-time audio device, and recording its monitor is an independent second capture point.
       - name: Virtual audio sink
+        timeout-minutes: 5
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq pulseaudio pulseaudio-utils > /dev/null
@@ -96,21 +100,14 @@ jobs:
           nohup parec -d balarm_sink.monitor --file-format=wav --rate=16000 --channels=1 "$ARTIFACTS/host-sink.wav" > /dev/null 2>&1 &
 
       - name: Start emulator
+        timeout-minutes: 20
         env:
-          QEMU_AUDIO_DRV: pa
-        run: |
-          echo no | "$ANDROID_HOME/cmdline-tools/balarm/bin/avdmanager" create avd -n "$AVD" -k "$SYSTEM_IMAGE" -d pixel_7 --force
-          nohup emulator -avd "$AVD" -no-window -no-snapshot -no-boot-anim -gpu swiftshader_indirect \
-            -camera-back none -camera-front none -grpc 8554 > "$ARTIFACTS/emulator.log" 2>&1 &
-          adb wait-for-device
-          for i in $(seq 1 120); do
-            [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ] && break
-            sleep 5
-          done
-          adb shell getprop sys.boot_completed
-          adb shell getprop ro.build.fingerprint | tee -a "$ARTIFACTS/sdk-versions.txt"
+          ADB_TIMEOUT: "180"
+          BOOT_TIMEOUT: "480"
+        run: scripts/start-emulator.sh
 
       - name: E2E tests
+        timeout-minutes: 30
         working-directory: e2e
         env:
           BALARM_E2E_ARTIFACTS: ${{ env.ARTIFACTS }}
@@ -120,17 +117,22 @@ jobs:
 
       - name: Summary
         if: always()
+        timeout-minutes: 2
         run: python e2e/summarize.py "$ARTIFACTS" >> "$GITHUB_STEP_SUMMARY" || true
 
+      # Every adb call is bounded: with no device attached, `adb logcat` waits forever.
       - name: Collect logs
         if: always()
+        timeout-minutes: 3
         run: |
-          adb logcat -d -v threadtime > "$ARTIFACTS/logcat-full.txt" 2>/dev/null || true
-          adb emu kill || true
+          timeout 60 adb -s emulator-5554 logcat -d -v threadtime > "$ARTIFACTS/logcat-full.txt" 2>&1 || true
+          timeout 20 adb -s emulator-5554 emu kill || true
           pkill -INT parec || true
+          ls -la "$ARTIFACTS"
 
       - uses: actions/upload-artifact@v7
         if: always()
+        timeout-minutes: 5
         with:
           name: e2e-artifacts
           path: e2e/artifacts/

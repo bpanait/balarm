@@ -18,6 +18,7 @@ GitHub Actions. No sender UI or pairing flow yet (M1). Devices are provisioned w
 | `e2e/` | Python harness: emulator control over ADB, virtual-speaker capture over emulator gRPC, alarm detection by cross-correlation. |
 | `tools/make_alarm_wav.py` | Generates the alarm sound (also the test harness's correlation template). |
 | `scripts/install-android-sdk.sh` | Installs the SDK packages used locally and in CI. |
+| `scripts/start-emulator.sh` | Creates the E2E AVD and boots it headless with bounded waits (CI). |
 
 ## Tests
 
@@ -31,6 +32,10 @@ GitHub Actions. No sender UI or pairing flow yet (M1). Devices are provisioned w
 The E2E suite asserts on the emulator's virtual speaker output, never on the app's own report that
 playback started. A broken capture path is reported as an infrastructure **error**, not a pass.
 Local-alarm tests run without Firebase; the remote-alarm tests are skipped until the secrets below exist.
+
+The E2E workflow runs on pushes to `main`, on pull requests and on demand (**Actions → E2E (emulator) →
+Run workflow**, with an optional `pytest -k` filter). `scripts/start-emulator.sh` boots the emulator with
+bounded waits and prints its log if it exits or stalls.
 
 ## Firebase test project (needed for the FCM tests)
 
