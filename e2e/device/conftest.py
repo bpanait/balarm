@@ -73,9 +73,14 @@ def backend(artifacts):
 
 
 @pytest.fixture(scope="session")
-def phone(adb, installed, backend) -> Phone:
+def phone(adb, installed, backend, artifacts) -> Phone:
     p = Phone(adb)
-    p.enroll(backend.link_for(RECEIVER, [SENDER]))
+    try:
+        p.enroll(backend.link_for(RECEIVER, [SENDER]))
+    except Exception:
+        (artifacts / "enroll-failure.logcat.txt").write_text(adb.logcat())
+        adb.screenshot(artifacts / "enroll-failure.png")
+        raise
     adb.home()
     p.capture_baseline()
     return p

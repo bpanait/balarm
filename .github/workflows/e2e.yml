@@ -155,7 +155,7 @@ jobs:
           for f in "$ARTIFACTS"/*.logcat.txt; do
             [ -e "$f" ] || continue
             echo "::group::$(basename "$f") (Balarm lines)"
-            grep -E "BALARM_|AndroidRuntime|FATAL" "$f" | tail -n 200 || true
+            grep -i -E "balarm|AndroidRuntime|FATAL" "$f" | tail -n 200 || true
             echo "::endgroup::"
           done
           if [ -e "$ARTIFACTS/metrics.jsonl" ]; then

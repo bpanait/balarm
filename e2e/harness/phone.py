@@ -37,7 +37,7 @@ class Phone:
             if any(fragment in n.text for n in self.adb.ui_nodes()):
                 return
             if time.time() >= deadline:
-                raise DeviceStateError(f"text containing {fragment!r} not shown")
+                raise DeviceStateError(f"text containing {fragment!r} not shown; {self.adb.describe_screen()}")
             time.sleep(0.5)
 
     def enroll(self, link: str) -> None:
@@ -92,7 +92,7 @@ class Phone:
                 self.adb.tap(*node.center)
                 return t
             if time.time() >= deadline:
-                raise DeviceStateError("alarm notification with a Dismiss action not found")
+                raise DeviceStateError(f"alarm notification with a Dismiss action not found; {self.adb.describe_screen()}")
             time.sleep(0.5)
 
     def restore(self) -> None:

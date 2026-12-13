@@ -151,11 +151,17 @@ class Adb:
     def tap(self, x: int, y: int) -> None:
         self.shell(f"input tap {x} {y}")
 
+    def _am_start(self, args: str) -> None:
+        # `am start` can exit 0 while reporting an error on stdout.
+        out = self.shell(f"am start -W {args}")
+        if re.search(r"^Error", out, re.MULTILINE):
+            raise DeviceStateError(f"am start {args} failed: {out.strip()}")
+
     def start_activity(self, component: str, extra: str = "") -> None:
-        self.shell(f"am start -W -n {component} {extra}".strip())
+        self._am_start(f"-n {component} {extra}".strip())
 
     def open_uri(self, uri: str, component: str) -> None:
-        self.shell(f"am start -W -a android.intent.action.VIEW -d {shlex.quote(uri)} -n {component}")
+        self._am_start(f"-a android.intent.action.VIEW -d {shlex.quote(uri)} -n {component}")
 
     def grant(self, package: str, permission: str) -> None:
         self.shell(f"pm grant {package} {permission}")
@@ -181,13 +187,34 @@ class Adb:
     def tap_label(self, label: str, timeout: float = 10) -> None:
         deadline = time.time() + timeout
         while True:
-            node = find_node(self.ui_nodes(), label)
+            nodes = self.ui_nodes()
+            node = find_node(nodes, label)
             if node:
                 self.tap(*node.center)
                 return
             if time.time() >= deadline:
-                raise DeviceStateError(f"no on-screen element labelled {label!r}")
+                raise DeviceStateError(f"no on-screen element labelled {label!r}; {self.describe_screen(nodes)}")
             time.sleep(0.5)
+
+    def screenshot(self, path: Path) -> None:
+        proc = subprocess.run([self.adb, "-s", self.serial, "exec-out", "screencap", "-p"], capture_output=True, timeout=30)
+        if proc.returncode == 0 and proc.stdout:
+            path.write_bytes(proc.stdout)
+
+    def focused_window(self) -> str:
+        out = self.shell("dumpsys window", check=False)
+        m = re.search(r"mCurrentFocus=(.*)", out)
+        return m.group(1).strip() if m else "unknown"
+
+    def describe_screen(self, nodes: list[UiNode] | None = None) -> str:
+        """Focused window and visible labels, for failure messages."""
+        if nodes is None:
+            try:
+                nodes = self.ui_nodes()
+            except DeviceStateError as e:
+                return f"focus: {self.focused_window()}; {e}"
+        labels = [n.text or n.desc for n in nodes if (n.text or n.desc)]
+        return f"focus: {self.focused_window()}; visible: {labels[:40]}"
 
     def expand_notifications(self) -> None:
         self.shell("cmd statusbar expand-notifications")
