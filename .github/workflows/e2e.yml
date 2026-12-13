@@ -151,6 +151,16 @@ jobs:
           timeout 20 adb -s emulator-5554 emu kill || true
           pkill -INT parec || true
           ls -la "$ARTIFACTS"
+          # Also in the job log, for readers who cannot download artifacts.
+          for f in "$ARTIFACTS"/*.logcat.txt; do
+            [ -e "$f" ] || continue
+            echo "::group::$(basename "$f") (Balarm lines)"
+            grep -E "BALARM_|AndroidRuntime|FATAL" "$f" | tail -n 200 || true
+            echo "::endgroup::"
+          done
+          if [ -e "$ARTIFACTS/metrics.jsonl" ]; then
+            echo "::group::metrics.jsonl"; cat "$ARTIFACTS/metrics.jsonl"; echo "::endgroup::"
+          fi
 
       - uses: actions/upload-artifact@v7
         if: always()
