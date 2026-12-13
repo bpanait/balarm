@@ -1,0 +1,62 @@
+# Balarm
+
+A private two-person Android app: one button makes the other phone sound an alarm, even when it is
+on silent. See [docs/design.md](docs/design.md) for the full design.
+
+> Balarm is a best-effort attention request, **not** a safety or emergency system. Push delivery is
+> not guaranteed, and FCM's terms prohibit high-risk uses. In an emergency, call emergency services.
+
+**Status: M0 (de-risking the native alarm).** Built and unit-tested; emulator end-to-end runs on
+GitHub Actions. No sender UI or pairing flow yet (M1). Devices are provisioned with `balarm-admin`.
+
+## Layout
+
+| Path | What |
+|---|---|
+| `android/` | Kotlin app (min SDK 34, target SDK 37). FCM receiver, foreground alarm service, readiness screen. |
+| `backend/` | FastAPI + SQLite. Devices, pairings, alarm requests, FCM HTTP v1 dispatch, receiver events. |
+| `e2e/` | Python harness: emulator control over ADB, virtual-speaker capture over emulator gRPC, alarm detection by cross-correlation. |
+| `tools/make_alarm_wav.py` | Generates the alarm sound (also the test harness's correlation template). |
+| `scripts/install-android-sdk.sh` | Installs the SDK packages used locally and in CI. |
+
+## Tests
+
+| Suite | Where | Command |
+|---|---|---|
+| Backend unit/integration | anywhere | `cd backend && pip install -e '.[test]' && pytest` |
+| Android unit (JVM) | anywhere with the SDK | `cd android && ./gradlew :app:testDebugUnitTest` |
+| Harness, offline (signal detection, fake emulator gRPC) | anywhere | `cd e2e && pip install -r requirements.txt -e ../backend && pytest unit` |
+| Emulator E2E (real FCM, real audio capture) | a KVM host, e.g. GitHub Actions | workflow **E2E (emulator)**, or `pytest device` next to a running emulator |
+
+The E2E suite asserts on the emulator's virtual speaker output, never on the app's own report that
+playback started. A broken capture path is reported as an infrastructure **error**, not a pass.
+Local-alarm tests run without Firebase; the remote-alarm tests are skipped until the secrets below exist.
+
+## Firebase test project (needed for the FCM tests)
+
+Use a dedicated test project; never point CI at the phones you use day to day.
+
+1. In the [Firebase console](https://console.firebase.google.com/), create a project (e.g. `balarm-test`). Analytics is not needed.
+2. Add an Android app with package name `io.github.bpanait.balarm`. Download `google-services.json`.
+3. In the project's Google Cloud console, open **IAM & Admin → Service accounts**, create `balarm-ci-sender`,
+   give it the role **Firebase Cloud Messaging API Admin**, then **Keys → Add key → JSON**.
+4. Add two repository secrets (**Settings → Secrets and variables → Actions**):
+   - `FIREBASE_GOOGLE_SERVICES_JSON`: the contents of `google-services.json`
+   - `FIREBASE_SERVICE_ACCOUNT_JSON`: the contents of the key file
+
+   or with the GitHub CLI: `gh secret set FIREBASE_SERVICE_ACCOUNT_JSON < key.json`.
+5. Delete the downloaded key file. Neither file is ever committed (`.gitignore` blocks both).
+
+## Provisioning phones (M0)
+
+```bash
+export BALARM_DB_PATH=/var/lib/balarm/balarm.db BALARM_PUSH=fcm BALARM_FCM_CREDENTIALS=/etc/balarm/fcm.json
+balarm-admin create-device alice-pixel "Alice's Pixel" --server https://balarm.example.com --peer bob-galaxy
+balarm-admin create-device bob-galaxy "Bob's Galaxy"  --server https://balarm.example.com --peer alice-pixel
+balarm-admin pair alice-pixel bob-galaxy
+balarm-admin send --from alice-pixel --to bob-galaxy --watch 30
+```
+
+Each `create-device` prints a one-time `balarm://enroll?...` link containing the device credential;
+open it on that phone and confirm. The readiness screen lists what still needs fixing
+(notifications, Alarms & reminders access, Do Not Disturb, battery restrictions).

@@ -1,0 +1,8 @@
+# E2E harness. The backend package is installed separately: pip install -e ../backend
+numpy==2.5.5
+scipy==1.18.1
+grpcio==1.86.0
+grpcio-tools==1.86.0
+protobuf==7.37.0
+httpx==0.29.0
+pytest==9.2.0

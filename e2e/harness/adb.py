@@ -1,0 +1,304 @@
+"""ADB device control for E2E tests. Every state change is verified through OS diagnostics,
+because an ADB command exiting 0 does not prove the device reached the requested state.
+
+Shell commands were checked against the Android 17 (API 37) system image: `cmd audio
+set-ringer-mode|set-volume|get-stream-volume`, `cmd notification set_dnd`,
+`dumpsys deviceidle force-idle deep`, `wm dismiss-keyguard`.
+"""
+
+from __future__ import annotations
+
+import re
+import shlex
+import subprocess
+import time
+import xml.etree.ElementTree as ET
+from dataclasses import dataclass
+from pathlib import Path
+
+STREAM_ALARM = 4
+RINGER_MODES = {"SILENT": 0, "VIBRATE": 1, "NORMAL": 2}
+
+
+class DeviceStateError(RuntimeError):
+    """The device did not reach a requested state: the test setup is invalid."""
+
+
+# ---------------------------------------------------------------- pure parsers (unit-tested)
+
+
+def parse_last_int(text: str) -> int | None:
+    found = re.findall(r"-?\d+", text)
+    return int(found[-1]) if found else None
+
+
+def parse_wakefulness(dumpsys_power: str) -> str | None:
+    m = re.search(r"mWakefulness=(\w+)", dumpsys_power)
+    return m.group(1) if m else None
+
+
+def parse_keyguard_showing(dumpsys_window: str) -> bool | None:
+    for pattern in (r"isKeyguardShowing=(true|false)", r"mDreamingLockscreen=(true|false)"):
+        m = re.search(pattern, dumpsys_window)
+        if m:
+            return m.group(1) == "true"
+    return None
+
+
+@dataclass(frozen=True)
+class UiNode:
+    text: str
+    desc: str
+    resource_id: str
+    clickable: bool
+    bounds: tuple[int, int, int, int]
+
+    @property
+    def center(self) -> tuple[int, int]:
+        x1, y1, x2, y2 = self.bounds
+        return (x1 + x2) // 2, (y1 + y2) // 2
+
+
+def parse_ui_nodes(xml_text: str) -> list[UiNode]:
+    start = xml_text.find("<?xml")
+    if start < 0:
+        start = xml_text.find("<hierarchy")
+    root = ET.fromstring(xml_text[start:].strip())
+    nodes = []
+    for el in root.iter("node"):
+        m = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", el.get("bounds", ""))
+        if not m:
+            continue
+        nodes.append(
+            UiNode(
+                el.get("text", ""),
+                el.get("content-desc", ""),
+                el.get("resource-id", ""),
+                el.get("clickable") == "true",
+                tuple(int(v) for v in m.groups()),
+            )
+        )
+    return nodes
+
+
+def find_node(nodes: list[UiNode], label: str) -> UiNode | None:
+    """Exact text or content-description match, case-insensitive (buttons may be upper-cased)."""
+    want = label.casefold()
+    exact = [n for n in nodes if n.text.casefold() == want or n.desc.casefold() == want]
+    exact = [n for n in exact if n.bounds[2] > n.bounds[0] and n.bounds[3] > n.bounds[1]]
+    if not exact:
+        return None
+    clickable = [n for n in exact if n.clickable]
+    return (clickable or exact)[0]
+
+
+# ---------------------------------------------------------------- device wrapper
+
+
+class Adb:
+    def __init__(self, serial: str, adb: str = "adb", log_path: Path | None = None):
+        self.serial = serial
+        self.adb = adb
+        self.log_path = log_path
+
+    def _log(self, line: str) -> None:
+        if self.log_path:
+            with open(self.log_path, "a") as f:
+                f.write(f"{time.strftime('%H:%M:%S')} {line}\n")
+
+    def run(self, *args: str, check: bool = True, timeout: float = 60) -> str:
+        cmd = [self.adb, "-s", self.serial, *args]
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        self._log(f"$ {' '.join(args)} -> {proc.returncode} {proc.stdout.strip()[:200]} {proc.stderr.strip()[:200]}")
+        if check and proc.returncode != 0:
+            raise DeviceStateError(f"adb {' '.join(args)} failed ({proc.returncode}): {proc.stderr.strip() or proc.stdout.strip()}")
+        return proc.stdout
+
+    def shell(self, command: str, check: bool = True, timeout: float = 60) -> str:
+        return self.run("shell", command, check=check, timeout=timeout)
+
+    # ---------------------------------------------------------------- basics
+
+    def wait_for_boot(self, timeout: float = 600) -> None:
+        self.run("wait-for-device", timeout=timeout)
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            if self.shell("getprop sys.boot_completed", check=False).strip() == "1":
+                return
+            time.sleep(2)
+        raise DeviceStateError("device did not finish booting")
+
+    def prepare_for_tests(self) -> None:
+        """Quieter, more deterministic UI: no animations or UI sounds that could pollute audio."""
+        for key in ("window_animation_scale", "transition_animation_scale", "animator_duration_scale"):
+            self.shell(f"settings put global {key} 0")
+        self.shell("settings put system sound_effects_enabled 0")
+        self.shell("settings put system lockscreen_sounds_enabled 0")
+        self.shell("settings put system haptic_feedback_enabled 0")
+        self.shell("settings put secure screensaver_enabled 0", check=False)
+        self.shell("settings put system screen_off_timeout 1800000")
+
+    def install(self, apk: Path) -> None:
+        self.run("install", "-r", "-g", str(apk), timeout=300)
+
+    def pidof(self, package: str) -> str | None:
+        out = self.shell(f"pidof {package}", check=False).strip()
+        return out or None
+
+    def keyevent(self, key: str) -> None:
+        self.shell(f"input keyevent {key}")
+
+    def tap(self, x: int, y: int) -> None:
+        self.shell(f"input tap {x} {y}")
+
+    def start_activity(self, component: str, extra: str = "") -> None:
+        self.shell(f"am start -W -n {component} {extra}".strip())
+
+    def open_uri(self, uri: str, component: str) -> None:
+        self.shell(f"am start -W -a android.intent.action.VIEW -d {shlex.quote(uri)} -n {component}")
+
+    def grant(self, package: str, permission: str) -> None:
+        self.shell(f"pm grant {package} {permission}")
+
+    def appops_allow(self, package: str, op: str) -> None:
+        self.shell(f"appops set {package} {op} allow")
+        out = self.shell(f"appops get {package} {op}", check=False)
+        if "allow" not in out:
+            raise DeviceStateError(f"appop {op} not allowed: {out.strip()}")
+
+    # ---------------------------------------------------------------- UI
+
+    def ui_nodes(self, retries: int = 3) -> list[UiNode]:
+        last = ""
+        for _ in range(retries):
+            last = self.shell("uiautomator dump /sdcard/balarm_ui.xml", check=False)
+            xml_text = self.shell("cat /sdcard/balarm_ui.xml", check=False)
+            if "<hierarchy" in xml_text:
+                return parse_ui_nodes(xml_text)
+            time.sleep(0.5)
+        raise DeviceStateError(f"uiautomator dump failed: {last.strip()}")
+
+    def tap_label(self, label: str, timeout: float = 10) -> None:
+        deadline = time.time() + timeout
+        while True:
+            node = find_node(self.ui_nodes(), label)
+            if node:
+                self.tap(*node.center)
+                return
+            if time.time() >= deadline:
+                raise DeviceStateError(f"no on-screen element labelled {label!r}")
+            time.sleep(0.5)
+
+    def expand_notifications(self) -> None:
+        self.shell("cmd statusbar expand-notifications")
+
+    def collapse_panels(self) -> None:
+        self.shell("cmd statusbar collapse", check=False)
+
+    # ---------------------------------------------------------------- screen & lock
+
+    def wakefulness(self) -> str | None:
+        return parse_wakefulness(self.shell("dumpsys power"))
+
+    def keyguard_showing(self) -> bool | None:
+        return parse_keyguard_showing(self.shell("dumpsys window"))
+
+    def screen_off(self) -> None:
+        if self.wakefulness() != "Asleep":
+            self.keyevent("KEYCODE_SLEEP")
+        self._wait(lambda: self.wakefulness() == "Asleep", "screen off")
+
+    def wake_and_unlock(self) -> None:
+        self.keyevent("KEYCODE_WAKEUP")
+        self._wait(lambda: self.wakefulness() == "Awake", "screen on")
+        self.shell("wm dismiss-keyguard", check=False)
+        self._wait(lambda: self.keyguard_showing() is not True, "keyguard dismissed", timeout=10)
+
+    def wake(self) -> None:
+        self.keyevent("KEYCODE_WAKEUP")
+        self._wait(lambda: self.wakefulness() == "Awake", "screen on")
+
+    # ---------------------------------------------------------------- audio
+
+    def ringer_mode(self) -> int | None:
+        return parse_last_int(self.shell("settings get global mode_ringer"))
+
+    def set_ringer_mode(self, mode: str) -> None:
+        self.shell(f"cmd audio set-ringer-mode {mode}")
+        self._wait(lambda: self.ringer_mode() == RINGER_MODES[mode], f"ringer mode {mode}")
+
+    def stream_volume(self, stream: int = STREAM_ALARM) -> int:
+        value = parse_last_int(self.shell(f"cmd audio get-stream-volume {stream}"))
+        if value is None:
+            raise DeviceStateError("could not read stream volume")
+        return value
+
+    def stream_min_max(self, stream: int = STREAM_ALARM) -> tuple[int, int]:
+        lo = parse_last_int(self.shell(f"cmd audio get-min-volume {stream}"))
+        hi = parse_last_int(self.shell(f"cmd audio get-max-volume {stream}"))
+        if lo is None or hi is None:
+            raise DeviceStateError("could not read stream volume range")
+        return lo, hi
+
+    def set_stream_volume(self, index: int, stream: int = STREAM_ALARM) -> int:
+        """Sets the volume and returns what the device actually applied (it may clamp to its minimum)."""
+        self.shell(f"cmd audio set-volume {stream} {index}")
+        lo, hi = self.stream_min_max(stream)
+        expected = min(max(index, lo), hi)
+        self._wait(lambda: self.stream_volume(stream) == expected, f"stream {stream} volume {expected}")
+        return expected
+
+    def set_dnd(self, mode: str) -> None:
+        self.shell(f"cmd notification set_dnd {mode}")
+
+    # ---------------------------------------------------------------- power
+
+    def deep_idle_state(self) -> str:
+        return self.shell("dumpsys deviceidle get deep", check=False).strip()
+
+    def force_doze(self) -> None:
+        self.shell("dumpsys battery unplug")
+        self.screen_off()
+        self.shell("dumpsys deviceidle force-idle deep")
+        self._wait(lambda: self.deep_idle_state() == "IDLE", "deep Doze (IDLE)")
+
+    def unforce_doze(self) -> None:
+        self.shell("dumpsys deviceidle unforce", check=False)
+        self.shell("dumpsys battery reset", check=False)
+
+    def set_standby_bucket(self, package: str, bucket: str) -> None:
+        self.shell(f"am set-standby-bucket {package} {bucket}")
+
+    # ---------------------------------------------------------------- app process
+
+    def home(self) -> None:
+        self.keyevent("KEYCODE_HOME")
+
+    def kill_background(self, package: str) -> None:
+        """Kill the process the way the OS would, without force-stopping the package."""
+        self.home()
+        time.sleep(1)
+        self.shell(f"am kill {package}")
+        self._wait(lambda: self.pidof(package) is None, f"{package} process gone")
+
+    def force_stop(self, package: str) -> None:
+        self.shell(f"am force-stop {package}")
+
+    # ---------------------------------------------------------------- logs
+
+    def logcat_clear(self) -> None:
+        self.run("logcat", "-c", check=False)
+
+    def logcat(self, filter_spec: str = "*:I") -> str:
+        return self.run("logcat", "-d", "-v", "threadtime", filter_spec, check=False, timeout=60)
+
+    def _wait(self, predicate, what: str, timeout: float = 15, interval: float = 0.5) -> None:
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            try:
+                if predicate():
+                    return
+            except DeviceStateError:
+                pass
+            time.sleep(interval)
+        raise DeviceStateError(f"device did not reach state: {what}")

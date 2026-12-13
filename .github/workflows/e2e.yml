@@ -1,0 +1,137 @@
+name: E2E (emulator)
+
+on:
+  push:
+    paths:
+      - "android/**"
+      - "backend/**"
+      - "e2e/**"
+      - "scripts/**"
+      - ".github/workflows/e2e.yml"
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      tests:
+        description: "pytest -k expression (empty = all)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  emulator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      AVD: balarm_api37
+      SYSTEM_IMAGE: "system-images;android-37.0;google_apis;x86_64"
+      ARTIFACTS: ${{ github.workspace }}/e2e/artifacts
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v6
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      # Secrets are absent on forks; FCM tests then skip and the local-audio tests still run.
+      - name: Firebase test-project credentials
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.FIREBASE_GOOGLE_SERVICES_JSON }}
+          FCM_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+        run: |
+          mkdir -p "$ARTIFACTS"
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON" > android/app/google-services.json
+            echo "google-services.json: present"
+          else
+            echo "::warning::FIREBASE_GOOGLE_SERVICES_JSON not set; the app is built without push support"
+          fi
+          if [ -n "$FCM_SERVICE_ACCOUNT_JSON" ]; then
+            printf '%s' "$FCM_SERVICE_ACCOUNT_JSON" > "$RUNNER_TEMP/fcm-service-account.json"
+            echo "BALARM_FCM_CREDENTIALS=$RUNNER_TEMP/fcm-service-account.json" >> "$GITHUB_ENV"
+            echo "FCM service account: present"
+          else
+            echo "::warning::FIREBASE_SERVICE_ACCOUNT_JSON not set; FCM tests will be skipped"
+          fi
+
+      - name: Android SDK, emulator and system image
+        run: |
+          scripts/install-android-sdk.sh --emulator | tee "$ARTIFACTS/sdk-versions.txt"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/emulator" >> "$GITHUB_PATH"
+
+      - name: Build E2E APK
+        working-directory: android
+        run: ./gradlew --no-daemon :app:assembleE2e
+
+      - name: Python harness
+        run: pip install -r e2e/requirements.txt -e backend
+
+      # Headless runners have no sound server. A PulseAudio null sink gives the emulator a
+      # real-time audio device, and recording its monitor is an independent second capture point.
+      - name: Virtual audio sink
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq pulseaudio pulseaudio-utils > /dev/null
+          pulseaudio -D --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=balarm_sink
+          pactl set-default-sink balarm_sink
+          nohup parec -d balarm_sink.monitor --file-format=wav --rate=16000 --channels=1 "$ARTIFACTS/host-sink.wav" > /dev/null 2>&1 &
+
+      - name: Start emulator
+        env:
+          QEMU_AUDIO_DRV: pa
+        run: |
+          echo no | "$ANDROID_HOME/cmdline-tools/balarm/bin/avdmanager" create avd -n "$AVD" -k "$SYSTEM_IMAGE" -d pixel_7 --force
+          nohup emulator -avd "$AVD" -no-window -no-snapshot -no-boot-anim -gpu swiftshader_indirect \
+            -camera-back none -camera-front none -grpc 8554 > "$ARTIFACTS/emulator.log" 2>&1 &
+          adb wait-for-device
+          for i in $(seq 1 120); do
+            [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ] && break
+            sleep 5
+          done
+          adb shell getprop sys.boot_completed
+          adb shell getprop ro.build.fingerprint | tee -a "$ARTIFACTS/sdk-versions.txt"
+
+      - name: E2E tests
+        working-directory: e2e
+        env:
+          BALARM_E2E_ARTIFACTS: ${{ env.ARTIFACTS }}
+          TESTS: ${{ inputs.tests }}
+        run: |
+          python -m pytest device -v -rA --junitxml="$ARTIFACTS/junit.xml" ${TESTS:+-k "$TESTS"}
+
+      - name: Summary
+        if: always()
+        run: python e2e/summarize.py "$ARTIFACTS" >> "$GITHUB_STEP_SUMMARY" || true
+
+      - name: Collect logs
+        if: always()
+        run: |
+          adb logcat -d -v threadtime > "$ARTIFACTS/logcat-full.txt" 2>/dev/null || true
+          adb emu kill || true
+          pkill -INT parec || true
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: e2e-artifacts
+          path: e2e/artifacts/
+          retention-days: 14

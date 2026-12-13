@@ -1,0 +1,185 @@
+"""Detect the Balarm alarm in captured audio.
+
+The template is one period of the app's own alarm WAV. Detection uses windowed,
+normalized cross-correlation plus an RMS floor, so loud noise, silence or a different
+tone does not count as the alarm. Pure numpy/scipy: tested offline in e2e/unit.
+"""
+
+from __future__ import annotations
+
+import threading
+from dataclasses import dataclass
+from math import gcd
+from pathlib import Path
+
+import numpy as np
+from scipy.io import wavfile
+from scipy.signal import fftconvolve, resample_poly
+
+RATE = 16_000
+PERIOD_SECONDS = 1.5  # must match tools/make_alarm_wav.py (checked by a unit test)
+DEFAULT_NCC_THRESHOLD = 0.5
+DEFAULT_MIN_RMS_DBFS = -50.0
+SILENCE_DBFS = -55.0
+FRAME_SECONDS = 0.05
+
+
+def to_float(data: np.ndarray) -> np.ndarray:
+    if data.dtype == np.int16:
+        data = data.astype(np.float32) / 32768.0
+    elif data.dtype == np.uint8:
+        data = (data.astype(np.float32) - 128.0) / 128.0
+    else:
+        data = data.astype(np.float32)
+    if data.ndim == 2:
+        data = data.mean(axis=1)
+    return data
+
+
+def resample(x: np.ndarray, src_rate: int, dst_rate: int = RATE) -> np.ndarray:
+    if src_rate == dst_rate:
+        return x.astype(np.float32)
+    g = gcd(src_rate, dst_rate)
+    return resample_poly(x, dst_rate // g, src_rate // g).astype(np.float32)
+
+
+def load_wav(path: Path | str, rate: int = RATE) -> np.ndarray:
+    src_rate, data = wavfile.read(str(path))
+    return resample(to_float(data), src_rate, rate)
+
+
+def save_wav(path: Path | str, x: np.ndarray, rate: int = RATE) -> None:
+    pcm = np.clip(np.asarray(x, dtype=np.float32), -1.0, 1.0)
+    wavfile.write(str(path), rate, (pcm * 32767).astype(np.int16))
+
+
+def rms_dbfs(x: np.ndarray) -> float:
+    if len(x) == 0:
+        return -120.0
+    return float(20 * np.log10(np.sqrt(np.mean(np.square(x, dtype=np.float64))) + 1e-9))
+
+
+def load_template(path: Path | str, rate: int = RATE) -> np.ndarray:
+    full = load_wav(path, rate)
+    return full[: round(PERIOD_SECONDS * rate)]
+
+
+def ncc(signal: np.ndarray, template: np.ndarray, min_rms_dbfs: float = DEFAULT_MIN_RMS_DBFS) -> np.ndarray:
+    """|normalized cross-correlation| at every full-overlap lag. Quiet windows score 0."""
+    n = len(template)
+    if len(signal) < n:
+        return np.zeros(0, dtype=np.float32)
+    s = signal.astype(np.float64)
+    t = template.astype(np.float64)
+    t = t - t.mean()
+    num = fftconvolve(s, t[::-1], mode="valid")
+    sq = np.concatenate(([0.0], np.cumsum(s * s)))
+    energy = sq[n:] - sq[:-n]
+    den = np.sqrt(np.maximum(energy, 1e-12)) * np.linalg.norm(t)
+    out = np.abs(num) / den
+    floor = n * (10 ** (min_rms_dbfs / 20)) ** 2
+    out[energy < floor] = 0.0
+    return out.astype(np.float32)
+
+
+@dataclass(frozen=True)
+class Match:
+    index: int  # sample index where the matched period starts
+    score: float
+
+
+def first_match(signal: np.ndarray, template: np.ndarray, threshold: float = DEFAULT_NCC_THRESHOLD) -> Match | None:
+    scores = ncc(signal, template)
+    hits = np.flatnonzero(scores >= threshold)
+    if len(hits) == 0:
+        return None
+    # Refine to the best-aligned lag within one period of the first hit.
+    start = hits[0]
+    window = scores[start : start + len(template)]
+    best = start + int(np.argmax(window))
+    return Match(best, float(scores[best]))
+
+
+def best_score(signal: np.ndarray, template: np.ndarray) -> float:
+    scores = ncc(signal, template)
+    return float(scores.max()) if len(scores) else 0.0
+
+
+def frame_rms_dbfs(x: np.ndarray, rate: int = RATE, frame_seconds: float = FRAME_SECONDS) -> np.ndarray:
+    n = max(1, round(frame_seconds * rate))
+    usable = len(x) // n * n
+    if usable == 0:
+        return np.zeros(0)
+    frames = x[:usable].reshape(-1, n).astype(np.float64)
+    return 20 * np.log10(np.sqrt(np.mean(frames * frames, axis=1)) + 1e-9)
+
+
+class Timeline:
+    """Audio placed on wall-clock time using packet capture timestamps.
+
+    The emulator sends packets only while the guest produces audio, so a gap between
+    timestamps is silence. Small jitter (< 50 ms) is ignored; larger gaps are zero-filled.
+    """
+
+    GAP_FILL_SECONDS = 0.05
+
+    def __init__(self, rate: int = RATE):
+        self.rate = rate
+        self.start_us: int | None = None
+        self._chunks: list[np.ndarray] = []
+        self._length = 0
+        self._cache: np.ndarray | None = None
+        self.lock = threading.Lock()
+
+    def add(self, timestamp_us: int, samples: np.ndarray) -> None:
+        with self.lock:
+            if self.start_us is None:
+                self.start_us = timestamp_us
+            expected = round((timestamp_us - self.start_us) * self.rate / 1e6)
+            gap = expected - self._length
+            if gap > self.GAP_FILL_SECONDS * self.rate:
+                self._chunks.append(np.zeros(gap, dtype=np.float32))
+                self._length += gap
+            self._chunks.append(samples.astype(np.float32))
+            self._length += len(samples)
+            self._cache = None
+
+    @property
+    def length(self) -> int:
+        return self._length
+
+    def samples(self) -> np.ndarray:
+        with self.lock:
+            if self._cache is None:
+                self._cache = np.concatenate(self._chunks) if self._chunks else np.zeros(0, dtype=np.float32)
+            return self._cache
+
+    def time_of(self, index: int) -> float:
+        """Epoch seconds of a sample index."""
+        assert self.start_us is not None
+        return self.start_us / 1e6 + index / self.rate
+
+    def index_of(self, epoch_seconds: float) -> int:
+        if self.start_us is None:
+            return 0
+        return max(0, round((epoch_seconds - self.start_us / 1e6) * self.rate))
+
+    def end_time(self) -> float | None:
+        return None if self.start_us is None else self.time_of(self._length)
+
+    def window(self, t0: float, t1: float | None = None) -> tuple[int, np.ndarray]:
+        x = self.samples()
+        i0 = min(self.index_of(t0), len(x))
+        i1 = len(x) if t1 is None else min(self.index_of(t1), len(x))
+        return i0, x[i0:i1]
+
+
+def last_loud_time(timeline: Timeline, after: float, silence_dbfs: float = SILENCE_DBFS) -> float | None:
+    """Epoch time at which the last non-silent 50 ms frame after `after` ends."""
+    i0, x = timeline.window(after)
+    levels = frame_rms_dbfs(x, timeline.rate)
+    loud = np.flatnonzero(levels > silence_dbfs)
+    if len(loud) == 0:
+        return None
+    frame = round(FRAME_SECONDS * timeline.rate)
+    return timeline.time_of(i0 + (int(loud[-1]) + 1) * frame)
