@@ -166,6 +166,15 @@ jobs:
           if [ -e "$ARTIFACTS/adb.log" ]; then
             echo "::group::adb.log (last 150 commands)"; tail -n 150 "$ARTIFACTS/adb.log" | cut -c 1-300; echo "::endgroup::"
           fi
+          for f in "$ARTIFACTS"/*.logcat.txt; do
+            [ -e "$f" ] || continue
+            echo "::group::$(basename "$f") (audio system lines)"
+            grep -i -E "AudioFlinger|AudioTrack|underrun|audioserver|MediaPlayer|VolumeDialog" "$f" | tail -n 120 || true
+            echo "::endgroup::"
+          done
+          echo "::group::WAVs of failed tests (gzip+base64, see e2e/dump_failures.py)"
+          python e2e/dump_failures.py "$ARTIFACTS" || true
+          echo "::endgroup::"
           if [ -e "$ARTIFACTS/metrics.jsonl" ]; then
             echo "::group::metrics.jsonl"; cat "$ARTIFACTS/metrics.jsonl"; echo "::endgroup::"
           fi
