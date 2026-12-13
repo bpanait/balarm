@@ -98,6 +98,29 @@ jobs:
           pactl set-default-sink balarm_sink
           nohup parec -d balarm_sink.monitor --file-format=wav --rate=16000 --channels=1 "$ARTIFACTS/host-sink.wav" > /dev/null 2>&1 &
 
+      # The emulator needs about 8 GB free next to the AVD (6 GB data partition + 2 GB headroom).
+      # Hosted runners have little left on / after the SDK and build; /mnt is a separate disk.
+      - name: Disk space for the AVD
+        timeout-minutes: 6
+        run: |
+          df -h / /mnt || true
+          avail_kb() { local v; v=$(df --output=avail -k "$1" 2> /dev/null | tail -n 1 | tr -d ' '); echo "${v:-0}"; }
+          need_kb=$((10 * 1024 * 1024))
+          if [ "$(avail_kb /mnt)" -lt "$need_kb" ] && [ "$(avail_kb "$HOME")" -lt "$need_kb" ]; then
+            echo "Under 10 GB free on both disks; removing preinstalled toolchains this job does not use"
+            sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/share/boost \
+              "$AGENT_TOOLSDIRECTORY/CodeQL" "$ANDROID_HOME/ndk" /usr/local/share/powershell /usr/share/swift
+          fi
+          avd_home="$HOME/.android/avd"
+          if [ "$(avail_kb /mnt)" -gt "$(avail_kb "$HOME")" ]; then
+            sudo mkdir -p /mnt/avd && sudo chown "$(id -u):$(id -g)" /mnt/avd
+            avd_home=/mnt/avd
+            echo "ANDROID_AVD_HOME=$avd_home" >> "$GITHUB_ENV"
+          fi
+          mkdir -p "$avd_home"
+          echo "AVD home: $avd_home"
+          df -h "$avd_home"
+
       - name: Start emulator
         timeout-minutes: 20
         env:

@@ -11,6 +11,8 @@
 # Environment: ANDROID_HOME, AVD, SYSTEM_IMAGE, ARTIFACTS (required);
 #   BOOT_TIMEOUT (s, default 600), ADB_TIMEOUT (s, default 240), GRPC_PORT (default 8554),
 #   EMULATOR_AUDIO (pa|none, default pa if `pactl info` works, else none),
+#   DATA_PARTITION (default 6G: the profile's 10G does not fit on a hosted runner, and the emulator
+#     raises anything below 6G back to 6G for this image),
 #   EMULATOR_EXTRA_ARGS (appended to the emulator command line),
 #   REQUIRE_ACCEL (default 1; 0 only for local debugging with software emulation).
 set -euo pipefail
@@ -23,6 +25,7 @@ SERIAL=emulator-5554
 EMULATOR="$ANDROID_HOME/emulator/emulator"
 AVDMANAGER="$ANDROID_HOME/cmdline-tools/balarm/bin/avdmanager"
 ADB="$ANDROID_HOME/platform-tools/adb"
+AVD_DIR="${ANDROID_AVD_HOME:-${ANDROID_USER_HOME:-$HOME/.android}/avd}/$AVD.avd"
 mkdir -p "$ARTIFACTS"
 
 if [ -z "${EMULATOR_AUDIO:-}" ]; then
@@ -36,6 +39,19 @@ if ! "$EMULATOR" -accel-check; then
 fi
 
 echo no | "$AVDMANAGER" create avd -n "$AVD" -k "$SYSTEM_IMAGE" -d pixel_7 --force > /dev/null
+
+set_avd_option() {  # key value
+  local config="$AVD_DIR/config.ini"
+  if grep -q "^$1=" "$config"; then sed -i "s|^$1=.*|$1=$2|" "$config"; else echo "$1=$2" >> "$config"; fi
+}
+# The emulator refuses to start unless the data partition plus 2 GB headroom fits on the disk.
+set_avd_option disk.dataPartition.size "${DATA_PARTITION:-6G}"
+cores=$(nproc); [ "$cores" -gt 4 ] && cores=4
+set_avd_option hw.cpu.ncores "$cores"
+grep -E "^(disk.dataPartition.size|hw.cpu.ncores)=" "$AVD_DIR/config.ini"
+echo "AVD directory: $AVD_DIR"
+df -h "$AVD_DIR" | tail -n 1
+
 "$ADB" start-server > /dev/null
 
 emulator_pid=""
@@ -55,11 +71,12 @@ stop_emulator() {
   for _ in $(seq 1 20); do kill -0 "$emulator_pid" 2> /dev/null || break; sleep 1; done
   kill -9 "$emulator_pid" 2> /dev/null || true
   pkill -9 -f "qemu-system-x86_64.*-avd $AVD" 2> /dev/null || true
-  rm -f "$HOME/.android/avd/$AVD.avd/"*.lock
-  rm -rf "$HOME/.android/avd/$AVD.avd/"*.lock.d 2> /dev/null || true
+  rm -f "$AVD_DIR/"*.lock
+  rm -rf "$AVD_DIR/"*.lock.d 2> /dev/null || true
 }
 
 show_log() {  # $1 = audio driver
+  grep -m 3 -E "FATAL|ERROR" "$ARTIFACTS/emulator-$1.log" | sed 's/^/::error::/' || true
   echo "::group::emulator-$1.log (last 120 lines)"
   tail -n 120 "$ARTIFACTS/emulator-$1.log" || true
   echo "::endgroup::"
