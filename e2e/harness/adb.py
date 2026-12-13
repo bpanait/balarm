@@ -173,6 +173,9 @@ class Adb:
         # Slow emulators show "System UI isn't responding" and similar dialogs over everything.
         # Our own app's ANRs and crashes are still caught from logcat (see app_failures).
         self.shell("settings put global hide_error_dialogs 1", check=False)
+        # Window blur (notification shade, dialogs) is drawn in software on the emulator and
+        # starved its audio while the shade opened during an alarm.
+        self.shell("wm disable-blur true", check=False)
         self.wait_until_settled()
 
     def wait_until_settled(self, timeout: float = 180, needed: int = 3) -> None:

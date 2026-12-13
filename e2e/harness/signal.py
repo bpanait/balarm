@@ -16,6 +16,7 @@ from pathlib import Path
 
 import numpy as np
 from scipy.io import wavfile
+from scipy.ndimage import maximum_filter1d
 from scipy.signal import fftconvolve, resample_poly
 
 RATE = 16_000
@@ -90,8 +91,48 @@ class Match:
     score: float
 
 
+# The pattern's four sounds, in seconds within a period (tools/make_alarm_wav.py SEGMENTS).
+SEGMENT_SPANS = [(0.00, 0.30), (0.36, 0.52), (0.58, 0.74), (0.80, 1.10)]
+# How far each sound may sit from its place relative to the first one. Guest audio underruns
+# insert silence and then resume the sound where it left off, so later sounds drift late.
+SEGMENT_TOLERANCE_SECONDS = 0.2
+
+
+def chain_scores(signal: np.ndarray, template: np.ndarray, rate: int = RATE) -> np.ndarray:
+    """Per-lag score that tolerates small shifts inside a period: the weakest of the four
+    sounds' matches. The first sound (the up-chirp) anchors the period start exactly; each
+    later sound is searched within SEGMENT_TOLERANCE_SECONDS of its expected offset from it.
+    All four must be present, in order, to score high."""
+    n_out = len(signal) - len(template) + 1
+    if n_out <= 0:
+        return np.zeros(0, dtype=np.float32)
+    tol = round(SEGMENT_TOLERANCE_SECONDS * rate)
+    pad = np.zeros(tol + len(template), dtype=np.float32)
+    worst = np.full(n_out, np.inf, dtype=np.float32)
+    for k, (start, end) in enumerate(SEGMENT_SPANS):
+        a, b = round(start * rate), round(end * rate)
+        seg = np.concatenate([ncc(signal, template[a:b]), pad])
+        if k == 0:
+            worst = np.minimum(worst, seg[a : a + n_out])
+            continue
+        # best score of this sound at lag p + a + d, -tol <= d <= tol, for every period start p
+        padded = np.concatenate([np.zeros(tol, dtype=np.float32), seg])
+        local_max = maximum_filter1d(padded, size=2 * tol + 1, mode="constant", cval=0.0)
+        worst = np.minimum(worst, local_max[tol + a : tol + a + n_out])
+    return worst
+
+
+def period_scores(signal: np.ndarray, template: np.ndarray) -> np.ndarray:
+    """Per-lag match score: the whole-period correlation, or the shift-tolerant chain score
+    when guest underruns have moved the pattern's sounds apart."""
+    full = ncc(signal, template)
+    if len(full) == 0:
+        return full
+    return np.maximum(full, chain_scores(signal, template))
+
+
 def first_match(signal: np.ndarray, template: np.ndarray, threshold: float = DEFAULT_NCC_THRESHOLD) -> Match | None:
-    scores = ncc(signal, template)
+    scores = period_scores(signal, template)
     hits = np.flatnonzero(scores >= threshold)
     if len(hits) == 0:
         return None
@@ -103,7 +144,7 @@ def first_match(signal: np.ndarray, template: np.ndarray, threshold: float = DEF
 
 
 def best_score(signal: np.ndarray, template: np.ndarray) -> float:
-    scores = ncc(signal, template)
+    scores = period_scores(signal, template)
     return float(scores.max()) if len(scores) else 0.0
 
 

@@ -9,13 +9,17 @@ import pytest
 
 from harness import ALARM_WAV, REPO_ROOT
 from harness.signal import (
+    DEFAULT_NCC_THRESHOLD,
     PERIOD_SECONDS,
     RATE,
+    SEGMENT_SPANS,
     Timeline,
     best_score,
+    chain_scores,
     first_match,
     last_loud_time,
     load_template,
+    ncc,
     load_wav,
 )
 
@@ -93,6 +97,51 @@ def test_negative_other_chirp(template):
     t = np.arange(round(1.0 * RATE)) / RATE
     chirp = 0.5 * np.sin(2 * np.pi * (300 * t + 1500 * t * t))
     assert best_score(np.concatenate([chirp, silence(1)]).astype(np.float32), template) < 0.4
+
+
+def underrun(x: np.ndarray, every_s: float, hole_s: tuple[float, float], seed: int = 3) -> np.ndarray:
+    """Guest-side underruns: silence is inserted and the sound resumes where it left off,
+    so everything after each hole arrives later than it should."""
+    r = np.random.default_rng(seed)
+    out, i = [], 0
+    step = round(every_s * RATE)
+    while i < len(x):
+        n = int(r.integers(step // 2, step * 3 // 2))
+        out.append(x[i : i + n])
+        out.append(np.zeros(round(r.uniform(*hole_s) * RATE), dtype=np.float32))
+        i += n
+    return np.concatenate(out)
+
+
+def test_segment_spans_match_generator():
+    spec = importlib.util.spec_from_file_location("make_alarm_wav", REPO_ROOT / "tools/make_alarm_wav.py")
+    gen = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(gen)
+    assert SEGMENT_SPANS == [(start, end) for start, end, *_ in gen.SEGMENTS]
+
+
+def test_detects_alarm_shifted_by_guest_underruns(alarm, template):
+    """CI: with the shade opening, the guest's mixer underran and the pattern drifted inside each
+    period. The whole-period correlation fails; the chain of the four sounds still finds it."""
+    x = np.concatenate([silence(1.0), underrun(alarm, every_s=0.25, hole_s=(0.02, 0.06)), silence(1.0)])
+    assert float(ncc(x, template).max()) < DEFAULT_NCC_THRESHOLD
+    m = first_match(x, template)
+    assert m is not None and abs(m.index / RATE - 1.0) < 0.06
+
+
+def test_negative_alarm_sounds_out_of_order(template):
+    spans = [template[round(a * RATE) : round(b * RATE)] for a, b in SEGMENT_SPANS]
+    reordered = [spans[3], silence(0.06), spans[2], silence(0.06), spans[1], silence(0.06), spans[0], silence(0.4)]
+    assert best_score(np.concatenate(reordered * 3), template) < 0.4
+
+
+def test_chain_needs_all_four_sounds(template):
+    """The shift-tolerant score must not widen what counts as the alarm: one sound missing
+    and it collapses (the whole-period correlation alone still scores 3-of-4 patterns)."""
+    for k, (a, b) in enumerate(SEGMENT_SPANS):
+        period = template.copy()
+        period[round(a * RATE) : round(b * RATE)] = 0
+        assert float(chain_scores(np.tile(period, 3), template).max()) < 0.2, f"sound {k} missing"
 
 
 def test_negative_muted_output(alarm, template):
