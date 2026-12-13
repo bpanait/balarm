@@ -31,6 +31,9 @@ def test_dumpsys_parsers():
     assert parse_keyguard_showing("  mDreamingLockscreen=true mDreamingSleepToken=null") is True
     assert parse_keyguard_showing("isKeyguardShowing=false") is False
     assert parse_keyguard_showing("nothing here") is None
+    # The activity manager's KeyguardController wins over SystemUI's cached window-manager report.
+    activities = "  mSleeping=false\n  KeyguardController:\n    mKeyguardShowing=false\n    isKeyguardShowing=true"
+    assert parse_keyguard_showing(activities) is False
     assert parse_last_int("Stream 4 volume: 7\n") == 7
     assert parse_last_int("null") is None
 

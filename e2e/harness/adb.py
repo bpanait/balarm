@@ -39,9 +39,15 @@ def parse_wakefulness(dumpsys_power: str) -> str | None:
     return m.group(1) if m else None
 
 
-def parse_keyguard_showing(dumpsys_window: str) -> bool | None:
+def parse_keyguard_showing(dumpsys: str) -> bool | None:
+    """Keyguard state from `dumpsys activity activities` (KeyguardController, authoritative) or,
+    failing that, `dumpsys window`. The window manager's isKeyguardShowing is SystemUI's cached
+    report and stays true while SystemUI is not responding, so it is only a fallback."""
+    m = re.search(r"KeyguardController:\s*\n\s*mKeyguardShowing=(true|false)", dumpsys)
+    if m:
+        return m.group(1) == "true"
     for pattern in (r"isKeyguardShowing=(true|false)", r"mDreamingLockscreen=(true|false)"):
-        m = re.search(pattern, dumpsys_window)
+        m = re.search(pattern, dumpsys)
         if m:
             return m.group(1) == "true"
     return None
@@ -281,7 +287,8 @@ class Adb:
         return parse_wakefulness(self.shell("dumpsys power"))
 
     def keyguard_showing(self) -> bool | None:
-        return parse_keyguard_showing(self.shell("dumpsys window"))
+        state = parse_keyguard_showing(self.shell("dumpsys activity activities"))
+        return state if state is not None else parse_keyguard_showing(self.shell("dumpsys window"))
 
     def screen_off(self) -> None:
         if self.wakefulness() != "Asleep":
