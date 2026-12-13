@@ -173,7 +173,27 @@ class Adb:
         # Slow emulators show "System UI isn't responding" and similar dialogs over everything.
         # Our own app's ANRs and crashes are still caught from logcat (see app_failures).
         self.shell("settings put global hide_error_dialogs 1", check=False)
-        self.dismiss_foreign_dialogs()
+        self.wait_until_settled()
+
+    def wait_until_settled(self, timeout: float = 180, needed: int = 3) -> None:
+        """Right after boot the system is still busy (dexopt, first-run jobs) and SystemUI may
+        stop responding. Wait until a normal window has focus for `needed` checks in a row."""
+        self.keyevent("KEYCODE_WAKEUP")
+        self.home()
+        deadline = time.time() + timeout
+        streak, focus = 0, "unknown"
+        while time.time() < deadline:
+            self.dismiss_foreign_dialogs()
+            focus = self.focused_window()
+            if focus not in ("unknown", "null") and parse_blocking_dialog(focus) is None:
+                streak += 1
+                if streak >= needed:
+                    self._log(f"settled: {focus}")
+                    return
+            else:
+                streak = 0
+            time.sleep(2)
+        raise DeviceStateError(f"system did not settle within {timeout:.0f}s; focus: {focus}")
 
     def install(self, apk: Path) -> None:
         self.run("install", "-r", "-g", str(apk), timeout=300)
@@ -212,14 +232,15 @@ class Adb:
     # ---------------------------------------------------------------- UI
 
     def ui_nodes(self, retries: int = 3) -> list[UiNode]:
+        # Delete the previous dump first: after a failed dump, `cat` would return a stale screen.
+        path = "/sdcard/balarm_ui.xml"
         last = ""
         for _ in range(retries):
-            last = self.shell("uiautomator dump /sdcard/balarm_ui.xml", check=False)
-            xml_text = self.shell("cat /sdcard/balarm_ui.xml", check=False)
-            if "<hierarchy" in xml_text:
-                return parse_ui_nodes(xml_text)
-            time.sleep(0.5)
-        raise DeviceStateError(f"uiautomator dump failed: {last.strip()}")
+            last = self.shell(f"rm -f {path}; uiautomator dump {path} 2>&1; cat {path} 2>/dev/null", check=False)
+            if "<hierarchy" in last:
+                return parse_ui_nodes(last)
+            time.sleep(1)
+        raise DeviceStateError(f"uiautomator dump failed: {last.strip()[-300:]}")
 
     def tap_label(self, label: str, timeout: float = 10) -> None:
         deadline = time.time() + timeout
