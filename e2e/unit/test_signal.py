@@ -113,47 +113,43 @@ def test_timeline_fills_gaps_and_maps_time(alarm):
     assert np.all(x == 0)
 
 
-def test_timeline_ignores_small_jitter(alarm):
+def test_timeline_ignores_timestamp_rounding(alarm):
     tl = Timeline(RATE)
     t0 = 1_700_000_000_000_000
     tl.add(t0, alarm[:480])
-    tl.add(t0 + 40_000, alarm[480:960])  # 10 ms late: jitter, not silence
+    tl.add(t0 + 30_001, alarm[480:960])  # 1 us late: rounding, not missing audio
     assert tl.length == 960
 
 
-def test_timeline_keeps_bursty_audio_contiguous(alarm, template):
-    """Packets of a continuous sound, stamped late after a stall and then early in a burst,
-    must stay contiguous: zero-filling the stall would cut a hole into the alarm."""
+def test_lost_audio_stays_aligned_and_matches(alarm, template):
+    """CI showed ~25% of a playing alarm lost in short holes, later packets never catching up.
+    Zero-filled holes keep the pattern aligned, so it still matches and times stay true."""
+    rng = np.random.default_rng(7)
+    x = alarm[: 2 * round(PERIOD_SECONDS * RATE)]
+    kept = [i for i in range(0, len(x), 480) if rng.random() >= 0.25]
     tl = Timeline(RATE)
     t0 = 1_700_000_000_000_000
-    x = alarm[: 2 * round(PERIOD_SECONDS * RATE)]
-    packet = 480  # 30 ms
-    stamps = []
-    t = t0
-    for i in range(0, len(x), packet):
-        n = i // packet
-        jitter = 200_000 if n % 20 == 10 else (-60_000 if n % 20 in (11, 12, 13) else 0)
-        stamps.append(t + jitter)
-        t += 30_000
-    for i, stamp in zip(range(0, len(x), packet), stamps):
-        tl.add(stamp, x[i : i + packet])
-    assert tl.length == len(x)
-    assert tl.stats["gaps_filled"] == 0 and tl.stats["jitter_late_max_s"] >= 0.19
-    assert first_match(tl.samples(), template) is not None
+    for i in kept:
+        tl.add(t0 + i * 1_000_000 // RATE, x[i : i + 480])
+    assert tl.stats["gaps_filled"] > 5 and tl.stats["ahead_max_s"] == 0
+    match = first_match(tl.samples(), template)
+    assert match is not None and match.score > 0.6
+    # Joining the same packets end to end shifts everything after each hole: what failed on CI.
+    joined = np.concatenate([x[i : i + 480] for i in kept])
+    assert best_score(joined, template) < match.score - 0.2
 
 
 def test_timeline_times_come_from_packet_stamps(alarm):
-    """On CI the stream carried fewer samples than wall time, and durations measured by counting
-    samples came out 30% short. Times must follow the packets' own timestamps."""
+    """Durations must follow the packets' own timestamps, never a count of delivered samples."""
     tl = Timeline(RATE)
     t0 = 1_700_000_000_000_000
     for n in range(250):  # 30 ms of audio every 40 ms of wall time, for 10 s
         tl.add(t0 + n * 40_000, alarm[(n * 480) % (len(alarm) - 480) :][:480])
-    assert tl.length == 250 * 480  # contiguous: 7.5 s of samples
     assert tl.end_time() == pytest.approx(1_700_000_000.0 + 249 * 0.04 + 0.03, abs=1e-6)
+    assert tl.length == round((249 * 0.04 + 0.03) * RATE)  # holes are zero-filled
     i = tl.index_of(1_700_000_005.0)
-    assert abs(tl.time_of(i) - 1_700_000_005.0) <= 0.03
-    assert tl.stats["gaps_filled"] == 0 and tl.stats["unfilled_s"] == pytest.approx(2.49, abs=0.01)
+    assert abs(tl.time_of(i) - 1_700_000_005.0) <= 1 / RATE
+    assert tl.stats["gaps_filled"] == 249 and tl.stats["gap_max_s"] == pytest.approx(0.01, abs=1e-6)
 
 
 def test_last_loud_time(alarm):

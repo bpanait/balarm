@@ -13,6 +13,7 @@
 #   EMULATOR_AUDIO (pa|none, default pa if `pactl info` works, else none),
 #   DATA_PARTITION (default 6G: the profile's 10G does not fit on a hosted runner, and the emulator
 #     raises anything below 6G back to 6G for this image),
+#   SCREEN_WIDTH/SCREEN_HEIGHT/SCREEN_DENSITY (default 720/1280/320),
 #   EMULATOR_EXTRA_ARGS (appended to the emulator command line),
 #   REQUIRE_ACCEL (default 1; 0 only for local debugging with software emulation).
 set -euo pipefail
@@ -48,7 +49,13 @@ set_avd_option() {  # key value
 set_avd_option disk.dataPartition.size "${DATA_PARTITION:-6G}"
 cores=$(nproc); [ "$cores" -gt 4 ] && cores=4
 set_avd_option hw.cpu.ncores "$cores"
-grep -E "^(disk.dataPartition.size|hw.cpu.ncores)=" "$AVD_DIR/config.ini"
+# The screen is drawn in software (swiftshader). On a 2-core runner a 1080x2400 screen starved
+# the emulator's audio thread (about a quarter of the alarm audio lost while the shade
+# animated); 720x1280 needs about a third of the rendering work.
+set_avd_option hw.lcd.width "${SCREEN_WIDTH:-720}"
+set_avd_option hw.lcd.height "${SCREEN_HEIGHT:-1280}"
+set_avd_option hw.lcd.density "${SCREEN_DENSITY:-320}"
+grep -E "^(disk.dataPartition.size|hw.cpu.ncores|hw.lcd.(width|height|density))=" "$AVD_DIR/config.ini"
 echo "AVD directory: $AVD_DIR"
 df -h "$AVD_DIR" | tail -n 1
 

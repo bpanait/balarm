@@ -117,22 +117,21 @@ def frame_rms_dbfs(x: np.ndarray, rate: int = RATE, frame_seconds: float = FRAME
 
 
 class Timeline:
-    """Captured audio with a wall-clock time for every sample.
+    """Captured audio placed on wall-clock time by each packet's timestamp.
 
-    The emulator sends packets only while the guest produces audio, so a long gap between
-    timestamps is silence and is zero-filled. While a sound plays the stream is continuous
-    (pauses inside the alarm pattern are zero samples, not missing packets), but on a loaded
-    host packets arrive in bursts with jittery timestamps and the stream can carry fewer
-    samples than wall time. So:
-
-    - samples stay contiguous across gaps up to GAP_FILL_SECONDS (holes would break matching);
-    - each packet keeps its own timestamp, and time <-> index mapping goes through those
-      anchors, so a timing error is bounded by one packet's jitter instead of accumulating.
+    The emulator sends packets only while the guest produces audio, so a gap between
+    timestamps is silence. On an overloaded host the emulator also loses audio: CI showed
+    about 25% of a playing alarm missing in holes of up to ~80 ms, with later packets never
+    "catching up" (`ahead_max_s` stays near zero). Every gap is therefore zero-filled, which
+    keeps the rest of the pattern aligned; joining samples end to end instead shifted
+    everything after each hole and destroyed the match. Each packet also keeps its own
+    timestamp as an anchor, so time <-> index mapping cannot drift.
 
     `stats` counts what happened, for diagnosing a weak match or odd timing without the WAV.
     """
 
-    GAP_FILL_SECONDS = 0.25
+    # Gaps shorter than this are timestamp rounding, not missing audio.
+    GAP_FILL_SECONDS = 0.002
 
     def __init__(self, rate: int = RATE):
         self.rate = rate
@@ -143,7 +142,7 @@ class Timeline:
         self._anchor_index: list[int] = []  # first sample index of each chunk
         self._anchor_time: list[float] = []  # epoch seconds of that sample (non-decreasing)
         self.lock = threading.Lock()
-        self.stats = {"packets": 0, "gaps_filled": 0, "filled_s": 0.0, "jitter_late_max_s": 0.0, "ahead_max_s": 0.0, "unfilled_s": 0.0}
+        self.stats = {"packets": 0, "gaps_filled": 0, "filled_s": 0.0, "gap_max_s": 0.0, "ahead_max_s": 0.0}
 
     def _end_time_locked(self) -> float:
         if not self._anchor_index:
@@ -171,9 +170,7 @@ class Timeline:
                 self._append_locked(self._end_time_locked(), np.zeros(fill, dtype=np.float32))
                 st["gaps_filled"] += 1
                 st["filled_s"] = round(st["filled_s"] + gap, 3)
-            elif gap > 0:
-                st["jitter_late_max_s"] = max(st["jitter_late_max_s"], round(gap, 3))
-                st["unfilled_s"] = round(st["unfilled_s"] + gap, 3)
+                st["gap_max_s"] = max(st["gap_max_s"], round(gap, 3))
             elif gap < 0:
                 st["ahead_max_s"] = max(st["ahead_max_s"], round(-gap, 3))
             self._append_locked(stamp, samples.astype(np.float32))
