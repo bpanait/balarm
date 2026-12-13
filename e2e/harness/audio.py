@@ -127,8 +127,12 @@ class AudioCapture:
             time.sleep(0.2)
 
     def score_between(self, t0: float, t1: float) -> float:
-        _, x = self.timeline.window(t0, t1)
-        return best_score(x, self.template)
+        """Best match in [t0, t1], widened to at least one pattern period of samples: the stream
+        can carry slightly fewer samples than wall time, and a shorter window cannot match."""
+        x = self.timeline.samples()
+        i0 = self.timeline.index_of(t0)
+        i1 = max(self.timeline.index_of(t1), i0 + len(self.template))
+        return best_score(x[i0 : min(i1, len(x))], self.template)
 
     def assert_no_alarm(self, seconds: float) -> float:
         """Listen for `seconds` and fail if the alarm pattern appears."""

@@ -7,6 +7,8 @@ tone does not count as the alarm. Pure numpy/scipy: tested offline in e2e/unit.
 
 from __future__ import annotations
 
+import bisect
+
 import threading
 from dataclasses import dataclass
 from math import gcd
@@ -115,14 +117,19 @@ def frame_rms_dbfs(x: np.ndarray, rate: int = RATE, frame_seconds: float = FRAME
 
 
 class Timeline:
-    """Audio placed on wall-clock time using packet capture timestamps.
+    """Captured audio with a wall-clock time for every sample.
 
     The emulator sends packets only while the guest produces audio, so a long gap between
-    timestamps is silence. While a sound plays the stream is continuous (pauses inside the
-    alarm pattern are zero samples, not missing packets), but on a loaded host packets arrive
-    in bursts with jittery timestamps. Gaps up to GAP_FILL_SECONDS are therefore treated as
-    jitter: zero-filling them would cut holes into a playing alarm and break the match.
-    `stats` counts what happened, for diagnosing a weak match without the WAV.
+    timestamps is silence and is zero-filled. While a sound plays the stream is continuous
+    (pauses inside the alarm pattern are zero samples, not missing packets), but on a loaded
+    host packets arrive in bursts with jittery timestamps and the stream can carry fewer
+    samples than wall time. So:
+
+    - samples stay contiguous across gaps up to GAP_FILL_SECONDS (holes would break matching);
+    - each packet keeps its own timestamp, and time <-> index mapping goes through those
+      anchors, so a timing error is bounded by one packet's jitter instead of accumulating.
+
+    `stats` counts what happened, for diagnosing a weak match or odd timing without the WAV.
     """
 
     GAP_FILL_SECONDS = 0.25
@@ -133,29 +140,43 @@ class Timeline:
         self._chunks: list[np.ndarray] = []
         self._length = 0
         self._cache: np.ndarray | None = None
+        self._anchor_index: list[int] = []  # first sample index of each chunk
+        self._anchor_time: list[float] = []  # epoch seconds of that sample (non-decreasing)
         self.lock = threading.Lock()
-        self.stats = {"packets": 0, "gaps_filled": 0, "filled_s": 0.0, "jitter_late_max_s": 0.0, "ahead_max_s": 0.0}
+        self.stats = {"packets": 0, "gaps_filled": 0, "filled_s": 0.0, "jitter_late_max_s": 0.0, "ahead_max_s": 0.0, "unfilled_s": 0.0}
+
+    def _end_time_locked(self) -> float:
+        if not self._anchor_index:
+            return self.start_us / 1e6 if self.start_us is not None else 0.0
+        return self._anchor_time[-1] + (self._length - self._anchor_index[-1]) / self.rate
+
+    def _append_locked(self, when: float, samples: np.ndarray) -> None:
+        if self._anchor_time:
+            when = max(when, self._anchor_time[-1])
+        self._anchor_index.append(self._length)
+        self._anchor_time.append(when)
+        self._chunks.append(samples)
+        self._length += len(samples)
 
     def add(self, timestamp_us: int, samples: np.ndarray) -> None:
         with self.lock:
+            stamp = timestamp_us / 1e6
             if self.start_us is None:
                 self.start_us = timestamp_us
-            expected = round((timestamp_us - self.start_us) * self.rate / 1e6)
-            gap = expected - self._length
             st = self.stats
             st["packets"] += 1
-            if gap > self.GAP_FILL_SECONDS * self.rate:
-                self._chunks.append(np.zeros(gap, dtype=np.float32))
-                self._length += gap
+            gap = stamp - self._end_time_locked() if self._anchor_index else 0.0
+            if gap > self.GAP_FILL_SECONDS:
+                fill = round(gap * self.rate)
+                self._append_locked(self._end_time_locked(), np.zeros(fill, dtype=np.float32))
                 st["gaps_filled"] += 1
-                st["filled_s"] = round(st["filled_s"] + gap / self.rate, 3)
+                st["filled_s"] = round(st["filled_s"] + gap, 3)
             elif gap > 0:
-                st["jitter_late_max_s"] = max(st["jitter_late_max_s"], round(gap / self.rate, 3))
-            else:
-                # Timeline already ahead of the packet's timestamp (burst after a stall).
-                st["ahead_max_s"] = max(st["ahead_max_s"], round(-gap / self.rate, 3))
-            self._chunks.append(samples.astype(np.float32))
-            self._length += len(samples)
+                st["jitter_late_max_s"] = max(st["jitter_late_max_s"], round(gap, 3))
+                st["unfilled_s"] = round(st["unfilled_s"] + gap, 3)
+            elif gap < 0:
+                st["ahead_max_s"] = max(st["ahead_max_s"], round(-gap, 3))
+            self._append_locked(stamp, samples.astype(np.float32))
             self._cache = None
 
     @property
@@ -169,17 +190,33 @@ class Timeline:
             return self._cache
 
     def time_of(self, index: int) -> float:
-        """Epoch seconds of a sample index."""
+        """Epoch seconds of a sample index (indexes past the end extrapolate from the last packet)."""
         assert self.start_us is not None
-        return self.start_us / 1e6 + index / self.rate
+        with self.lock:
+            if not self._anchor_index:
+                return self.start_us / 1e6 + index / self.rate
+            k = max(0, bisect.bisect_right(self._anchor_index, index) - 1)
+            return self._anchor_time[k] + (index - self._anchor_index[k]) / self.rate
 
     def index_of(self, epoch_seconds: float) -> int:
+        """First sample at or after `epoch_seconds`."""
         if self.start_us is None:
             return 0
-        return max(0, round((epoch_seconds - self.start_us / 1e6) * self.rate))
+        with self.lock:
+            if not self._anchor_index:
+                return 0
+            k = bisect.bisect_right(self._anchor_time, epoch_seconds) - 1
+            if k < 0:
+                return 0
+            i = self._anchor_index[k] + round((epoch_seconds - self._anchor_time[k]) * self.rate)
+            limit = self._anchor_index[k + 1] if k + 1 < len(self._anchor_index) else self._length
+            return max(self._anchor_index[k], min(i, limit))
 
     def end_time(self) -> float | None:
-        return None if self.start_us is None else self.time_of(self._length)
+        if self.start_us is None:
+            return None
+        with self.lock:
+            return self._end_time_locked()
 
     def window(self, t0: float, t1: float | None = None) -> tuple[int, np.ndarray]:
         x = self.samples()

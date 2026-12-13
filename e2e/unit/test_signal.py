@@ -142,6 +142,20 @@ def test_timeline_keeps_bursty_audio_contiguous(alarm, template):
     assert first_match(tl.samples(), template) is not None
 
 
+def test_timeline_times_come_from_packet_stamps(alarm):
+    """On CI the stream carried fewer samples than wall time, and durations measured by counting
+    samples came out 30% short. Times must follow the packets' own timestamps."""
+    tl = Timeline(RATE)
+    t0 = 1_700_000_000_000_000
+    for n in range(250):  # 30 ms of audio every 40 ms of wall time, for 10 s
+        tl.add(t0 + n * 40_000, alarm[(n * 480) % (len(alarm) - 480) :][:480])
+    assert tl.length == 250 * 480  # contiguous: 7.5 s of samples
+    assert tl.end_time() == pytest.approx(1_700_000_000.0 + 249 * 0.04 + 0.03, abs=1e-6)
+    i = tl.index_of(1_700_000_005.0)
+    assert abs(tl.time_of(i) - 1_700_000_005.0) <= 0.03
+    assert tl.stats["gaps_filled"] == 0 and tl.stats["unfilled_s"] == pytest.approx(2.49, abs=0.01)
+
+
 def test_last_loud_time(alarm):
     tl = Timeline(RATE)
     t0 = 1_700_000_000_000_000
