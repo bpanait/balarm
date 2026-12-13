@@ -127,6 +127,7 @@ def record(request, artifacts, adb, capture):
     logcat = adb.logcat()
     (artifacts / f"{safe}.logcat.txt").write_text(logcat)
     data["app_failures"] = app_failures(logcat, PACKAGE)
+    data["timeline"] = dict(capture.timeline.stats)
     capture.save(artifacts / f"{safe}.wav", data["started"], data["finished"])
     with open(artifacts / "metrics.jsonl", "a") as f:
         f.write(json.dumps(data, default=str) + "\n")

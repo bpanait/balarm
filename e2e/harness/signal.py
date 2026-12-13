@@ -117,11 +117,15 @@ def frame_rms_dbfs(x: np.ndarray, rate: int = RATE, frame_seconds: float = FRAME
 class Timeline:
     """Audio placed on wall-clock time using packet capture timestamps.
 
-    The emulator sends packets only while the guest produces audio, so a gap between
-    timestamps is silence. Small jitter (< 50 ms) is ignored; larger gaps are zero-filled.
+    The emulator sends packets only while the guest produces audio, so a long gap between
+    timestamps is silence. While a sound plays the stream is continuous (pauses inside the
+    alarm pattern are zero samples, not missing packets), but on a loaded host packets arrive
+    in bursts with jittery timestamps. Gaps up to GAP_FILL_SECONDS are therefore treated as
+    jitter: zero-filling them would cut holes into a playing alarm and break the match.
+    `stats` counts what happened, for diagnosing a weak match without the WAV.
     """
 
-    GAP_FILL_SECONDS = 0.05
+    GAP_FILL_SECONDS = 0.25
 
     def __init__(self, rate: int = RATE):
         self.rate = rate
@@ -130,6 +134,7 @@ class Timeline:
         self._length = 0
         self._cache: np.ndarray | None = None
         self.lock = threading.Lock()
+        self.stats = {"packets": 0, "gaps_filled": 0, "filled_s": 0.0, "jitter_late_max_s": 0.0, "ahead_max_s": 0.0}
 
     def add(self, timestamp_us: int, samples: np.ndarray) -> None:
         with self.lock:
@@ -137,9 +142,18 @@ class Timeline:
                 self.start_us = timestamp_us
             expected = round((timestamp_us - self.start_us) * self.rate / 1e6)
             gap = expected - self._length
+            st = self.stats
+            st["packets"] += 1
             if gap > self.GAP_FILL_SECONDS * self.rate:
                 self._chunks.append(np.zeros(gap, dtype=np.float32))
                 self._length += gap
+                st["gaps_filled"] += 1
+                st["filled_s"] = round(st["filled_s"] + gap / self.rate, 3)
+            elif gap > 0:
+                st["jitter_late_max_s"] = max(st["jitter_late_max_s"], round(gap / self.rate, 3))
+            else:
+                # Timeline already ahead of the packet's timestamp (burst after a stall).
+                st["ahead_max_s"] = max(st["ahead_max_s"], round(-gap / self.rate, 3))
             self._chunks.append(samples.astype(np.float32))
             self._length += len(samples)
             self._cache = None

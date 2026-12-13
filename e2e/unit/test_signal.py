@@ -121,6 +121,27 @@ def test_timeline_ignores_small_jitter(alarm):
     assert tl.length == 960
 
 
+def test_timeline_keeps_bursty_audio_contiguous(alarm, template):
+    """Packets of a continuous sound, stamped late after a stall and then early in a burst,
+    must stay contiguous: zero-filling the stall would cut a hole into the alarm."""
+    tl = Timeline(RATE)
+    t0 = 1_700_000_000_000_000
+    x = alarm[: 2 * round(PERIOD_SECONDS * RATE)]
+    packet = 480  # 30 ms
+    stamps = []
+    t = t0
+    for i in range(0, len(x), packet):
+        n = i // packet
+        jitter = 200_000 if n % 20 == 10 else (-60_000 if n % 20 in (11, 12, 13) else 0)
+        stamps.append(t + jitter)
+        t += 30_000
+    for i, stamp in zip(range(0, len(x), packet), stamps):
+        tl.add(stamp, x[i : i + packet])
+    assert tl.length == len(x)
+    assert tl.stats["gaps_filled"] == 0 and tl.stats["jitter_late_max_s"] >= 0.19
+    assert first_match(tl.samples(), template) is not None
+
+
 def test_last_loud_time(alarm):
     tl = Timeline(RATE)
     t0 = 1_700_000_000_000_000

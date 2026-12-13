@@ -25,6 +25,7 @@ from .signal import (
     first_match,
     last_loud_time,
     load_template,
+    rms_dbfs,
     save_wav,
 )
 
@@ -121,7 +122,7 @@ class AudioCapture:
             if time.time() >= deadline:
                 raise AssertionError(
                     f"alarm not heard within {timeout:.1f}s (best score {best_score(x, self.template):.2f}, "
-                    f"{self.packets} packets so far)"
+                    f"{len(x) / RATE:.1f}s of audio at {rms_dbfs(x):.0f} dBFS; timeline {self.timeline.stats})"
                 )
             time.sleep(0.2)
 
