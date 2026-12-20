@@ -11,6 +11,13 @@ def fmt(v, unit="s"):
     return f"{v:.2f}{unit}" if isinstance(v, (int, float)) else "–"
 
 
+def android(facts) -> str:
+    if not isinstance(facts, dict):
+        return "–"
+    players = ", ".join(facts.get("players") or []) or "nothing playing"
+    return f"{players}; alarm volume {facts.get('alarm_volume', '?')}"
+
+
 def main(artifacts: Path) -> None:
     outcomes = {}
     junit = artifacts / "junit.xml"
@@ -35,13 +42,16 @@ def main(artifacts: Path) -> None:
     versions = artifacts / "sdk-versions.txt"
     if versions.exists():
         print("```\n" + versions.read_text().strip() + "\n```\n")
-    print("| Test | Result | Onset latency | Stop after Dismiss | Match score | Delivered priority |")
-    print("|---|---|---|---|---|---|")
+    print("Android: the OS's own record of Balarm's audio while ringing. Waveform: how cleanly the")
+    print("emulator's audio came through (diagnostic only; stutter lowers it).\n")
+    print("| Test | Result | Android | Onset | Heard after | Stop after Dismiss | Rang for | Waveform | Delivered priority |")
+    print("|---|---|---|---|---|---|---|---|---|")
     for name in sorted(set(outcomes) | set(metrics)):
         m = metrics.get(name, {})
         print(
-            f"| `{name}` | {outcomes.get(name, '?')} | {fmt(m.get('onset_latency'))} | {fmt(m.get('stop_latency'))} "
-            f"| {fmt(m.get('onset_score'), '')} | {m.get('delivered_priority') or '–'} |"
+            f"| `{name}` | {outcomes.get(name, '?')} | {android(m.get('android'))} | {fmt(m.get('onset_latency'))} "
+            f"| {fmt(m.get('heard_latency'))} | {fmt(m.get('stop_latency'))} | {fmt(m.get('rang_for'))} "
+            f"| {fmt(m.get('pattern_score'), '')} | {m.get('delivered_priority') or '–'} |"
         )
 
 

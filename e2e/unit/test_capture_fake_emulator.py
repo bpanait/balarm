@@ -76,10 +76,13 @@ def test_onset_presence_and_stop_are_measured(fake, alarm):
     try:
         t_start = time.time()
         onset = cap.wait_for_alarm(after=t_start, timeout=5)
-        assert onset.score > 0.9
         assert abs(onset.epoch - fake.marks["segment1"]) < 0.15
-        cap.assert_present(onset.epoch, 1.5)
+        # Heard once the first period's falling sweep has played (1.1 s into the period).
+        assert abs(onset.confirmed - (fake.marks["segment1"] + 1.1)) < 0.15
+        assert cap.assert_present(onset.epoch, onset.epoch + 3.0)["windows_heard"] == "1/1"
         stop = cap.wait_for_stop(after=onset.epoch, timeout=5)
+        # The diagnostic waveform score needs whole periods: score a window around the alarm.
+        assert cap.pattern_score(onset.epoch - 0.3, stop + 0.6) > 0.9
         # 3 s of audio = two periods; the last sound (down-chirp) ends 1.1 s into the second.
         assert abs(stop - (fake.marks["segment1"] + 1.5 + 1.1)) < 0.15
     finally:
@@ -90,7 +93,7 @@ def test_no_alarm_during_silence(fake, alarm):
     fake.plan = [(5.0, None)]
     cap = AudioCapture(f"127.0.0.1:{fake.port}").start()
     try:
-        assert cap.assert_no_alarm(1.0) == 0.0
+        assert cap.assert_no_alarm(1.0)["pattern_score"] == 0.0
         with pytest.raises(AssertionError, match="not heard"):
             cap.wait_for_alarm(after=time.time(), timeout=0.5)
     finally:

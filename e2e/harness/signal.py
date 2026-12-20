@@ -1,8 +1,12 @@
-"""Detect the Balarm alarm in captured audio.
+"""Recognize the Balarm alarm in captured audio.
 
-The template is one period of the app's own alarm WAV. Detection uses windowed,
-normalized cross-correlation plus an RMS floor, so loud noise, silence or a different
-tone does not count as the alarm. Pure numpy/scipy: tested offline in e2e/unit.
+Two recognizers, both pure numpy/scipy and tested offline in e2e/unit:
+
+- `hear_alarm` decides. It listens for the alarm's four sounds (a rising sweep, two tones,
+  a falling sweep) in order, ignoring pauses and small shifts, because the emulator's audio
+  stutters on CI runners and a stutter must not hide an alarm that is playing.
+- `best_score` (normalized cross-correlation with one period of the alarm WAV) is only
+  recorded as a diagnostic: it measures how cleanly the waveform came through.
 """
 
 from __future__ import annotations
@@ -146,6 +150,187 @@ def first_match(signal: np.ndarray, template: np.ndarray, threshold: float = DEF
 def best_score(signal: np.ndarray, template: np.ndarray) -> float:
     scores = period_scores(signal, template)
     return float(scores.max()) if len(scores) else 0.0
+
+
+# ---------------------------------------------------------------- the alarm by its sounds
+#
+# Matching the exact waveform breaks when the emulator stutters: CI captures show pauses of a
+# few milliseconds inside sounds on every run, and on 2-core runners more than half the audio
+# lost in the first seconds. A listener still recognizes the alarm by its four distinct sounds
+# in order. Short analysis frames (8 ms) read the fragments between gaps, even fragments
+# shorter than 30 ms; frames that are mostly a filled gap, noise or another pitch are ignored.
+# Tuned on CI captures and synthetic loss (e2e/unit/test_hearing.py).
+
+SOUND_FRAME = 128  # samples at RATE: 8 ms
+SOUND_HOP = 32  # 2 ms
+SOUND_FFT = 2048  # zero-padded: 7.8 Hz bins
+# The pattern's sounds (tools/make_alarm_wav.py SEGMENTS, checked by a unit test).
+TONE_HZ = {"A": 1046.5, "B": 1568.0}
+SWEEP_RANGE_HZ = (600.0, 2400.0)
+SEQUENCE = "UABD"  # rising sweep, low tone, high tone, falling sweep
+TONE_TOLERANCE_HZ = 40.0  # the nearest other musical notes are 58 Hz or more away
+SWEEP_MARGIN_HZ = 80.0
+SWEEP_MIN_SLOPE = 2500.0  # Hz/s; the sweeps move about 6000 Hz/s, the tones not at all
+SLOPE_FRAMES = 2  # a frame's slope is measured over this many frames on either side
+SOUND_MIN_DBFS = -45.0
+MIN_TONALITY = 0.5  # share of a frame's energy within 80 Hz of its peak
+MIN_COVERED = 0.75  # share of a frame that must be audio rather than a filled gap
+SOUND_JOIN_SECONDS = 0.06  # labelled frames of one kind this close form one sound (sounds 60 ms apart differ)
+MIN_SOUND_SECONDS = 0.012
+# Heard: the four sounds in order within two periods, so one survives heavy loss.
+HEARD_SPAN_SECONDS = 2 * PERIOD_SECONDS
+# A complete period: the four sounds within one period, allowing for underrun stretch.
+PERIOD_SPAN_SECONDS = 1.6
+# Silence longer than this ends a run of sound: above the pattern's 0.4 s pause plus stutter.
+MAX_PAUSE_SECONDS = 0.8
+
+
+@dataclass(frozen=True)
+class Sound:
+    kind: str  # "U" rising sweep, "A" low tone, "B" high tone, "D" falling sweep
+    start: float  # seconds from the start of the analyzed audio
+    end: float
+
+
+@dataclass(frozen=True)
+class Heard:
+    onset: float  # seconds: where the run of sound holding the first heard alarm begins
+    confirmed: float  # seconds: end of the first in-order sequence of the four sounds
+    periods: int  # complete periods heard (all four sounds within one period)
+
+
+def _frames(x: np.ndarray, size: int, hop: int) -> np.ndarray:
+    n = 1 + (len(x) - size) // hop
+    return x[np.arange(size)[None, :] + hop * np.arange(n)[:, None]]
+
+
+def frame_labels(x: np.ndarray) -> np.ndarray:
+    """One label per SOUND_HOP step: "U", "A", "B", "D", or "" for anything else."""
+    if len(x) < SOUND_FRAME:
+        return np.zeros(0, dtype="<U1")
+    f = _frames(np.asarray(x, dtype=np.float64), SOUND_FRAME, SOUND_HOP)
+    level = 20 * np.log10(np.sqrt(np.mean(f * f, axis=1)) + 1e-12)
+    covered = np.mean(np.abs(f) > 1e-6, axis=1)
+    spec = np.abs(np.fft.rfft(f * np.hanning(SOUND_FRAME), SOUND_FFT, axis=1)) ** 2
+    freqs = np.fft.rfftfreq(SOUND_FFT, 1 / RATE)
+    band = np.flatnonzero((freqs >= 300) & (freqs <= 3500))
+    peak_bin = band[0] + np.argmax(spec[:, band], axis=1)
+    peak = freqs[peak_bin]
+    width = round(80 / (RATE / SOUND_FFT))
+    cum = np.cumsum(spec, axis=1)
+    rows = np.arange(len(spec))
+    hi = np.minimum(peak_bin + width, spec.shape[1] - 1)
+    lo = peak_bin - width - 1
+    near = cum[rows, hi] - np.where(lo >= 0, cum[rows, np.maximum(lo, 0)], 0.0)
+    tonality = near / (cum[:, -1] + 1e-20)
+    valid = (level > SOUND_MIN_DBFS) & (tonality > MIN_TONALITY) & (covered > MIN_COVERED)
+
+    n, s = len(peak), SLOPE_FRAMES
+    slope = np.zeros(n)
+    has_slope = np.zeros(n, dtype=bool)
+    if n > 2 * s:
+        whole = np.convolve(valid.astype(int), np.ones(2 * s + 1, dtype=int), mode="valid") == 2 * s + 1
+        has_slope[s : n - s] = whole
+        slope[s : n - s] = (peak[2 * s :] - peak[: -2 * s]) / (2 * s * SOUND_HOP / RATE)
+    steep = has_slope & (np.abs(slope) >= SWEEP_MIN_SLOPE)
+    steep &= (peak >= SWEEP_RANGE_HZ[0] - SWEEP_MARGIN_HZ) & (peak <= SWEEP_RANGE_HZ[1] + SWEEP_MARGIN_HZ)
+    level_pitch = ~has_slope | (np.abs(slope) < SWEEP_MIN_SLOPE / 2)
+
+    labels = np.full(n, "", dtype="<U1")
+    labels[valid & steep & (slope > 0)] = "U"
+    labels[valid & steep & (slope < 0)] = "D"
+    for kind, hz in TONE_HZ.items():
+        labels[valid & ~steep & level_pitch & (np.abs(peak - hz) <= TONE_TOLERANCE_HZ)] = kind
+    return labels
+
+
+def alarm_sounds(x: np.ndarray) -> list[Sound]:
+    """The alarm's sounds found in `x`, in order of their start."""
+    labels = frame_labels(x)
+    join = round(SOUND_JOIN_SECONDS * RATE / SOUND_HOP)
+    runs: list[list] = []  # [kind, first frame, last frame, frames]
+    for i in np.flatnonzero(labels != ""):
+        kind = str(labels[i])
+        if runs and runs[-1][0] == kind and i - runs[-1][2] <= join:
+            runs[-1][2] = i
+            runs[-1][3] += 1
+        else:
+            runs.append([kind, i, i, 1])
+    hop = SOUND_HOP / RATE
+    return [
+        Sound(kind, float(first * hop), float(last * hop + SOUND_FRAME / RATE))
+        for kind, first, last, frames in runs
+        if frames * hop >= MIN_SOUND_SECONDS
+    ]
+
+
+def sequences(sounds: list[Sound], span: float) -> list[tuple[float, float]]:
+    """Non-overlapping (start, end) times of the four sounds in order, each within `span` seconds
+    of its rising sweep's start. Other sounds in between (fragments, repeats) are skipped."""
+    found = []
+    i = 0
+    while i < len(sounds):
+        first = sounds[i]
+        if first.kind != SEQUENCE[0]:
+            i += 1
+            continue
+        want, last_start, j, done = 1, first.start, i + 1, None
+        while j < len(sounds) and sounds[j].start <= first.start + span:
+            s = sounds[j]
+            if s.kind == SEQUENCE[want] and s.start >= last_start and s.end <= first.start + span:
+                last_start, want = s.start, want + 1
+                if want == len(SEQUENCE):
+                    done = j
+                    break
+            j += 1
+        if done is None:
+            i += 1
+        else:
+            found.append((first.start, sounds[done].end))
+            i = done + 1
+    return found
+
+
+def sound_run_start(x: np.ndarray, at: float, max_pause: float = MAX_PAUSE_SECONDS) -> float:
+    """Start of the run of sound containing time `at` (seconds): silence shorter than
+    `max_pause` does not end a run."""
+    levels = frame_rms_dbfs(x)
+    loud = np.flatnonzero(levels > SILENCE_DBFS)
+    loud = loud[loud <= int(at / FRAME_SECONDS)]
+    if len(loud) == 0:
+        return at
+    k = len(loud) - 1
+    while k > 0 and (loud[k] - loud[k - 1] - 1) * FRAME_SECONDS < max_pause:
+        k -= 1
+    return float(loud[k] * FRAME_SECONDS)
+
+
+def longest_silence(x: np.ndarray) -> float:
+    """Longest stretch of silent 50 ms frames, in seconds."""
+    quiet = frame_rms_dbfs(x) <= SILENCE_DBFS
+    longest = run = 0
+    for q in quiet:
+        run = run + 1 if q else 0
+        longest = max(longest, run)
+    return longest * FRAME_SECONDS
+
+
+def heard_windows(x: np.ndarray) -> list[bool]:
+    """Whether the alarm is heard in each window of two periods, stepping one period: proof
+    that it kept playing. Audio shorter than one window gives a single verdict."""
+    span, step = round(HEARD_SPAN_SECONDS * RATE), round(PERIOD_SECONDS * RATE)
+    windows = [bool(sequences(alarm_sounds(x[i : i + span]), HEARD_SPAN_SECONDS)) for i in range(0, len(x) - span + 1, step)]
+    return windows or [hear_alarm(x) is not None]
+
+
+def hear_alarm(x: np.ndarray) -> Heard | None:
+    """The alarm, if its four sounds occur in order within two periods anywhere in `x`."""
+    sounds = alarm_sounds(x)
+    heard = sequences(sounds, HEARD_SPAN_SECONDS)
+    if not heard:
+        return None
+    start, end = heard[0]
+    return Heard(sound_run_start(x, start), end, len(sequences(sounds, PERIOD_SPAN_SECONDS)))
 
 
 def frame_rms_dbfs(x: np.ndarray, rate: int = RATE, frame_seconds: float = FRAME_SECONDS) -> np.ndarray:

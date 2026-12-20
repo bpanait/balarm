@@ -15,8 +15,8 @@ GitHub Actions. No sender UI or pairing flow yet (M1). Devices are provisioned w
 |---|---|
 | `android/` | Kotlin app (min SDK 34, target SDK 37). FCM receiver, foreground alarm service, readiness screen. |
 | `backend/` | FastAPI + SQLite. Devices, pairings, alarm requests, FCM HTTP v1 dispatch, receiver events. |
-| `e2e/` | Python harness: emulator control over ADB, virtual-speaker capture over emulator gRPC, alarm detection by cross-correlation. |
-| `tools/make_alarm_wav.py` | Generates the alarm sound (also the test harness's correlation template). |
+| `e2e/` | Python harness: emulator control over ADB, Android's playback record, virtual-speaker capture over emulator gRPC, alarm recognition by its sounds. |
+| `tools/make_alarm_wav.py` | Generates the alarm sound (the harness recognizes its sweeps and tones). |
 | `scripts/install-android-sdk.sh` | Installs the SDK packages used locally and in CI. |
 | `scripts/start-emulator.sh` | Creates the E2E AVD and boots it headless with bounded waits (CI). |
 
@@ -29,8 +29,19 @@ GitHub Actions. No sender UI or pairing flow yet (M1). Devices are provisioned w
 | Harness, offline (signal detection, fake emulator gRPC) | anywhere | `cd e2e && pip install -r requirements.txt -e ../backend && pytest unit` |
 | Emulator E2E (real FCM, real audio capture) | a KVM host, e.g. GitHub Actions | workflow **E2E (emulator)**, or `pytest device` next to a running emulator |
 
-The E2E suite asserts on the emulator's virtual speaker output, never on the app's own report that
-playback started. A broken capture path is reported as an infrastructure **error**, not a pass.
+Each E2E alarm test checks three things, none of them the app's own report of itself:
+
+1. **Android's playback record** (`dumpsys audio`): Balarm is playing an alarm-usage sound, Android
+   has not muted it, and the alarm volume is above zero. Afterwards, nothing of Balarm's is playing.
+2. **The sound**: the emulator's virtual speaker carries the alarm's four sounds (rising sweep, two
+   tones, falling sweep) in order. Recognition ignores pauses and timing wobble, because the
+   emulator's audio stutters on CI runners; it is tested offline on real CI captures in
+   `e2e/unit/test_hearing.py`.
+3. **Timing** from when the sound starts and stops: it stops within 1 s of Dismiss, and rings for
+   its full duration otherwise.
+
+A waveform match score is recorded as a diagnostic of audio quality only. A broken capture path is
+reported as an infrastructure **error**, not a pass.
 Local-alarm tests run without Firebase; the remote-alarm tests are skipped until the secrets below exist.
 
 The E2E workflow runs on pushes that touch the app, backend or harness, and on demand (**Actions →

@@ -1,7 +1,10 @@
 """Capture the emulator's virtual speaker over gRPC and answer questions about the alarm.
 
-Ground truth is the audio signal, never the app's own playback report. A capture
-problem raises CaptureError, so pytest reports it as an infrastructure ERROR, not a pass.
+Tests combine this with Android's own playback record (Phone.assert_ringing), never with the
+app's report of itself. The audio answers what Android's record cannot: that the alarm's
+sounds came out, when they started and stopped, and that they did not drop out. Recognition
+tolerates the emulator's stutter (see signal.hear_alarm). A capture problem raises
+CaptureError, so pytest reports it as an infrastructure ERROR, not a pass.
 """
 
 from __future__ import annotations
@@ -17,14 +20,18 @@ import numpy as np
 
 from . import ALARM_WAV, emulator_grpc
 from .signal import (
-    DEFAULT_NCC_THRESHOLD,
-    PERIOD_SECONDS,
+    HEARD_SPAN_SECONDS,
+    MAX_PAUSE_SECONDS,
     RATE,
+    SEQUENCE,
     Timeline,
+    alarm_sounds,
     best_score,
-    first_match,
+    hear_alarm,
+    heard_windows,
     last_loud_time,
     load_template,
+    longest_silence,
     rms_dbfs,
     save_wav,
 )
@@ -36,15 +43,15 @@ class CaptureError(RuntimeError):
 
 @dataclass(frozen=True)
 class Onset:
-    epoch: float
-    score: float
+    epoch: float  # when the alarm's sound began
+    confirmed: float  # when its four sounds had been heard in order
+    periods: int  # complete periods heard so far
 
 
 class AudioCapture:
-    def __init__(self, target: str = "127.0.0.1:8554", template_path: Path = ALARM_WAV, threshold: float = DEFAULT_NCC_THRESHOLD):
+    def __init__(self, target: str = "127.0.0.1:8554", template_path: Path = ALARM_WAV):
         self.target = target
         self.template = load_template(template_path)
-        self.threshold = threshold
         self.timeline = Timeline(RATE)
         self.packets = 0
         self.last_packet_wall = 0.0
@@ -110,55 +117,61 @@ class AudioCapture:
 
     # ------------------------------------------------------------------ queries
 
+    def describe(self, x: np.ndarray) -> str:
+        """What was heard in `x`, for failure messages."""
+        sounds = alarm_sounds(x)
+        heard = {k: round(sum(s.end - s.start for s in sounds if s.kind == k), 2) for k in SEQUENCE}
+        return (
+            f"{len(x) / RATE:.1f}s of audio at {rms_dbfs(x):.0f} dBFS; seconds of each alarm sound {heard}; "
+            f"waveform score {best_score(x, self.template):.2f}; timeline {self.timeline.stats}"
+        )
+
     def wait_for_alarm(self, after: float, timeout: float) -> Onset:
-        """Block until the alarm pattern appears after `after` (epoch seconds)."""
+        """Block until the alarm is heard after `after` (epoch seconds)."""
         deadline = time.time() + timeout
         while True:
             self.require_healthy()
             i0, x = self.timeline.window(after)
-            match = first_match(x, self.template, self.threshold)
-            if match is not None:
-                return Onset(self.timeline.time_of(i0 + match.index), match.score)
-            if time.time() >= deadline:
-                raise AssertionError(
-                    f"alarm not heard within {timeout:.1f}s (best score {best_score(x, self.template):.2f}, "
-                    f"{len(x) / RATE:.1f}s of audio at {rms_dbfs(x):.0f} dBFS; timeline {self.timeline.stats})"
+            heard = hear_alarm(x)
+            if heard is not None:
+                return Onset(
+                    self.timeline.time_of(i0 + round(heard.onset * RATE)),
+                    self.timeline.time_of(i0 + round(heard.confirmed * RATE)),
+                    heard.periods,
                 )
+            if time.time() >= deadline:
+                raise AssertionError(f"alarm not heard within {timeout:.1f}s: {self.describe(x)}")
             time.sleep(0.2)
 
-    def score_between(self, t0: float, t1: float) -> float:
-        """Best match in [t0, t1], widened to at least one pattern period of samples: the stream
-        can carry slightly fewer samples than wall time, and a shorter window cannot match."""
-        x = self.timeline.samples()
-        i0 = self.timeline.index_of(t0)
-        i1 = max(self.timeline.index_of(t1), i0 + len(self.template))
-        return best_score(x[i0 : min(i1, len(x))], self.template)
+    def pattern_score(self, t0: float, t1: float) -> float:
+        """Best waveform match in [t0, t1]: how cleanly the alarm came through. A diagnostic of
+        the emulator's audio quality, never pass/fail (stutter lowers it while the alarm plays)."""
+        _, x = self.timeline.window(t0, t1)
+        return best_score(x, self.template)
 
-    def assert_no_alarm(self, seconds: float) -> float:
-        """Listen for `seconds` and fail if the alarm pattern appears."""
+    def assert_no_alarm(self, seconds: float) -> dict:
+        """Listen for `seconds` and fail if the alarm is heard."""
         t0 = time.time()
         time.sleep(seconds)
         self.require_healthy()
-        score = self.score_between(t0, time.time())
-        assert score < self.threshold, f"unexpected alarm signal (score {score:.2f})"
-        return score
+        _, x = self.timeline.window(t0, time.time())
+        assert hear_alarm(x) is None, f"unexpected alarm: {self.describe(x)}"
+        return {"pattern_score": best_score(x, self.template), "level_dbfs": round(rms_dbfs(x), 1)}
 
-    def assert_present(self, start: float, seconds: float) -> list[float]:
-        """Wait until `start + seconds`, then require the pattern in every 2-period window."""
-        end = start + seconds
+    def assert_present(self, start: float, end: float) -> dict:
+        """Wait until `end`, then require the alarm throughout [start, end] (epoch seconds): heard
+        in every window of two periods, stepping one period, and no silence longer than
+        MAX_PAUSE_SECONDS."""
         while time.time() < end + 0.3:
             time.sleep(0.1)
         self.require_healthy()
-        span = 2 * PERIOD_SECONDS
-        scores = []
-        t = start
-        while t + span <= end + 1e-6:
-            scores.append(self.score_between(t, t + span))
-            t += PERIOD_SECONDS
-        if not scores:
-            scores.append(self.score_between(start, end))
-        assert min(scores) >= self.threshold, f"alarm signal dropped out: window scores {[round(s, 2) for s in scores]}"
-        return scores
+        _, x = self.timeline.window(start, end)
+        windows = heard_windows(x)
+        pause = longest_silence(x)
+        facts = {"windows_heard": f"{sum(windows)}/{len(windows)}", "longest_pause": round(pause, 2)}
+        assert all(windows), f"alarm not heard in every {HEARD_SPAN_SECONDS:.0f}s window ({facts}): {self.describe(x)}"
+        assert pause < MAX_PAUSE_SECONDS, f"sound dropped out for {pause:.2f}s ({facts})"
+        return facts
 
     def wait_for_stop(self, after: float, timeout: float, quiet: float = 0.8) -> float:
         """Block until audio after `after` has been silent for `quiet` seconds; return when sound ended.

@@ -114,6 +114,53 @@ def app_failures(logcat_text: str, package: str) -> list[str]:
     return found
 
 
+@dataclass(frozen=True)
+class Player:
+    """One entry of Android's playback record (`dumpsys audio`, PlaybackActivityMonitor)."""
+
+    piid: int
+    uid: int
+    state: str  # started, paused, stopped, idle, released, ...
+    usage: str  # USAGE_ALARM, USAGE_MEDIA, ...
+    muted: tuple[str, ...]  # why Android silences it: streamVolume, streamMute, master, ...; empty if not
+    line: str
+
+
+_PLAYER = re.compile(r"AudioPlaybackConfiguration piid:(\d+) .*?u/pid:(\d+)/-?\d+ state:(.+?) attr:")
+_MUTE_REASONS = {"master", "streamVolume", "streamMute", "opPlayAudio", "clientVolume", "volumeShaper", "portVolume", "opControlAudio"}
+
+
+def parse_players(dumpsys_audio: str) -> list[Player]:
+    """Players as `dumpsys audio` lists them, e.g. (one line):
+    AudioPlaybackConfiguration piid:63 deviceIds:[2] type:android.media.MediaPlayer u/pid:10190/2807
+    state:started attr:AudioAttributes: usage=USAGE_ALARM content=CONTENT_TYPE_SONIFICATION ...
+    sessionId:121 mutedState:none  FormatInfo{...}"""
+    players = []
+    for line in dumpsys_audio.splitlines():
+        m = _PLAYER.search(line)
+        if not m:
+            continue
+        usage = re.search(r"usage=(\w+)", line)
+        muted: list[str] = []
+        state_text = line.split("mutedState:", 1)
+        if len(state_text) == 2:
+            for token in state_text[1].split():
+                if token not in _MUTE_REASONS:
+                    break
+                muted.append(token)
+        players.append(Player(int(m.group(1)), int(m.group(2)), m.group(3).strip(), usage.group(1) if usage else "", tuple(muted), line.strip()))
+    return players
+
+
+def parse_package_uid(pm_output: str, package: str) -> int | None:
+    """`pm list packages -U <package>` prints `package:<name> uid:<uid>` per (substring) match."""
+    for line in pm_output.splitlines():
+        m = re.match(r"package:(\S+) uid:(\d+)", line.strip())
+        if m and m.group(1) == package:
+            return int(m.group(2))
+    return None
+
+
 def find_node(nodes: list[UiNode], label: str) -> UiNode | None:
     """Exact text or content-description match, case-insensitive (buttons may be upper-cased)."""
     want = label.casefold()
@@ -343,6 +390,17 @@ class Adb:
         if value is None:
             raise DeviceStateError("could not read stream volume")
         return value
+
+    def package_uid(self, package: str = PACKAGE) -> int:
+        uid = parse_package_uid(self.shell(f"pm list packages -U {package}"), package)
+        if uid is None:
+            raise DeviceStateError(f"{package} is not installed")
+        return uid
+
+    def audio_players(self) -> list[Player]:
+        """Android's own record of every player: which app, its state, usage and mute reasons."""
+        out = self.shell("dumpsys audio | grep 'AudioPlaybackConfiguration piid:'", check=False)
+        return parse_players(out)
 
     def stream_min_max(self, stream: int = STREAM_ALARM) -> tuple[int, int]:
         lo = parse_last_int(self.shell(f"cmd audio get-min-volume {stream}"))

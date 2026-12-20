@@ -24,6 +24,58 @@ class Phone:
     def __init__(self, adb: Adb):
         self.adb = adb
         self.baseline_alarm_volume: int | None = None
+        self._uid: int | None = None
+
+    @property
+    def uid(self) -> int:
+        if self._uid is None:
+            self._uid = self.adb.package_uid(PACKAGE)
+        return self._uid
+
+    # ---------------------------------------------------------------- Android's playback record
+
+    def playback(self) -> dict:
+        """What Android itself records about Balarm's audio: each player's state, usage and mute
+        reasons, plus the alarm stream volume. Kept in the test record as evidence."""
+        everyone = self.adb.audio_players()
+        ours = [p for p in everyone if p.uid == self.uid]
+        return {
+            "players": [f"{p.state} {p.usage}" + (f" muted:{'+'.join(p.muted)}" if p.muted else "") for p in ours],
+            "ringing": any(p.state == "started" and p.usage == "USAGE_ALARM" and not p.muted for p in ours),
+            "playing": any(p.state == "started" for p in ours),
+            "alarm_volume": self.adb.stream_volume(),
+            "other_players": len(everyone) - len(ours),
+        }
+
+    def assert_ringing(self) -> dict:
+        """Android reports Balarm playing an alarm-usage sound that it has not muted, with the
+        alarm stream audible. This is the primary pass/fail check: it does not depend on how
+        well the emulator's audio came through."""
+        facts = self.playback()
+        if not facts["ringing"] or facts["alarm_volume"] <= 0:
+            lines = [p.line for p in self.adb.audio_players()][:8]
+            if not lines:  # nothing parsed at all: show the raw record in case its format changed
+                lines = [self.adb.shell("dumpsys audio | grep -A 6 '  players:'", check=False)[:1500]]
+            raise AssertionError(f"Android does not report the alarm as audible: {facts}; players: {lines}")
+        return facts
+
+    def assert_quiet(self) -> dict:
+        facts = self.playback()
+        assert not facts["playing"], f"Android reports Balarm playing: {facts}"
+        return facts
+
+    def wait_until_quiet(self, timeout: float = 3) -> dict:
+        """Android reports no Balarm player running (stopped or released)."""
+        deadline = time.time() + timeout
+        while True:
+            facts = self.playback()
+            if not facts["playing"]:
+                return facts
+            if time.time() >= deadline:
+                raise AssertionError(f"Android still reports Balarm playing {timeout:.0f}s later: {facts}")
+            time.sleep(0.3)
+
+    # ---------------------------------------------------------------- UI and states
 
     def capture_baseline(self) -> None:
         self.baseline_alarm_volume = self.adb.stream_volume()
@@ -114,10 +166,12 @@ class Phone:
         except DeviceStateError:
             pass
         self.adb.collapse_panels()
-        # Stop anything a failed test left ringing, so the next test starts silent.
+        # Stop anything a failed test left ringing, so the next test starts silent. Asking
+        # Android first avoids a slow screen dump when nothing is playing.
         try:
-            self.launch()
-            self.adb.tap_label("Stop alarm", timeout=5)
+            if self.playback()["playing"]:
+                self.launch()
+                self.adb.tap_label("Stop alarm", timeout=5)
         except DeviceStateError:
             pass
         if self.baseline_alarm_volume is not None:

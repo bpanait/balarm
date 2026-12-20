@@ -100,7 +100,11 @@ def capture_verified(phone, capture, artifacts) -> None:
     except (AssertionError, CaptureError) as exc:
         capture.save(artifacts / "capture-baseline-failure.wav")
         (artifacts / "capture-baseline-failure.logcat.txt").write_text(phone.adb.logcat())
-        raise CaptureError(f"audio capture baseline failed: {exc}") from exc
+        try:  # did the app play while capture heard nothing? That points at the capture path.
+            android = phone.playback()
+        except Exception as probe:  # noqa: BLE001 - diagnostic only
+            android = f"unavailable: {probe}"
+        raise CaptureError(f"audio capture baseline failed: {exc}; Android playback record: {android}") from exc
     finally:
         phone.restore()
 
@@ -128,6 +132,7 @@ def record(request, artifacts, adb, capture):
     (artifacts / f"{safe}.logcat.txt").write_text(logcat)
     data["app_failures"] = app_failures(logcat, PACKAGE)
     data["timeline"] = dict(capture.timeline.stats)
+    data["pattern_score"] = capture.pattern_score(data["started"], data["finished"])
     capture.save(artifacts / f"{safe}.wav", data["started"], data["finished"])
     with open(artifacts / "metrics.jsonl", "a") as f:
         f.write(json.dumps(data, default=str) + "\n")
