@@ -168,7 +168,12 @@ jobs:
             echo "::endgroup::"
           fi
           if [ -e "$ARTIFACTS/app.log" ]; then
-            echo "::group::app.log (app, Firebase and WorkManager lines, whole session)"; tail -n 300 "$ARTIFACTS/app.log" | cut -c 1-400; echo "::endgroup::"
+            echo "::group::app.log (Balarm and Firebase lines, whole session)"
+            grep -E " Balarm|io\.github\.bpanait|Firebase" "$ARTIFACTS/app.log" | tail -n 300 | cut -c 1-400 || true
+            echo "::endgroup::"
+          fi
+          if [ -e "$ARTIFACTS/network.txt" ]; then
+            echo "::group::network.txt (how the phone reaches the test backend)"; cat "$ARTIFACTS/network.txt"; echo "::endgroup::"
           fi
           if [ -e "$ARTIFACTS/backend.log" ]; then
             echo "::group::backend.log"; tail -n 200 "$ARTIFACTS/backend.log" | cut -c 1-300; echo "::endgroup::"

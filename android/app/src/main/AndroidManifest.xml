@@ -37,6 +37,13 @@
             </intent-filter>
         </activity>
 
+        <!-- Opt in to addressing this phone by its Firebase Installation ID
+             (FirebaseMessaging.register / onRegistered); without it register() fails with
+             "API disabled" and only the legacy token path works. -->
+        <meta-data
+            android:name="firebase_messaging_installation_id_enabled"
+            android:value="true" />
+
         <service
             android:name=".push.BalarmMessagingService"
             android:exported="false">

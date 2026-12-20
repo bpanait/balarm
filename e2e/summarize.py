@@ -42,6 +42,10 @@ def main(artifacts: Path) -> None:
     versions = artifacts / "sdk-versions.txt"
     if versions.exists():
         print("```\n" + versions.read_text().strip() + "\n```\n")
+    network = artifacts / "network.txt"
+    if network.exists():
+        route = network.read_text().splitlines()[0].removeprefix("route: ")
+        print(f"Phone → test backend: {route}\n")
     print("Android: the OS's own record of Balarm's audio while ringing. Waveform: how cleanly the")
     print("emulator's audio came through (diagnostic only; stutter lowers it).\n")
     print("| Test | Result | Android | Onset | Heard after | Stop after Dismiss | Rang for | Waveform | Delivered priority |")

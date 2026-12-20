@@ -82,6 +82,7 @@ def backend(artifacts):
 @pytest.fixture(scope="session")
 def phone(adb, installed, backend, artifacts) -> Phone:
     p = Phone(adb)
+    backend.connect_device(adb)
     try:
         p.enroll(backend.link_for(RECEIVER, [SENDER]))
     except Exception:

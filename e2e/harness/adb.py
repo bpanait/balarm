@@ -455,6 +455,22 @@ class Adb:
     def force_stop(self, package: str) -> None:
         self.shell(f"am force-stop {package}")
 
+    # ---------------------------------------------------------------- network
+
+    def http_probe(self, host: str, port: int, path: str = "/health", seconds: int = 8) -> str:
+        """A raw HTTP/1.0 GET sent from the device's shell with nc; returns what came back
+        (the response, nc's error, or nothing on a timeout)."""
+        request = f"GET {path} HTTP/1.0\\r\\nHost: {host}\\r\\n\\r\\n"
+        return self.shell(f"printf '{request}' | timeout {seconds} nc {host} {port} 2>&1",
+                          check=False, timeout=seconds + 20)
+
+    def reverse(self, port: int) -> None:
+        """Device 127.0.0.1:port -> host 127.0.0.1:port, carried over the adb connection."""
+        self.run("reverse", f"tcp:{port}", f"tcp:{port}")
+
+    def network_summary(self) -> str:
+        return self.shell("ip -4 addr show; ip -4 route; settings get global http_proxy", check=False)
+
     # ---------------------------------------------------------------- logs
 
     def logcat_clear(self) -> None:

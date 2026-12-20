@@ -32,8 +32,10 @@ class TestBackend:
         self.port = port
         self.db_path = workdir / "e2e.db"
         self.base_url = f"http://127.0.0.1:{port}"
-        # The emulator reaches the host's loopback interface at 10.0.2.2.
+        # The emulator reaches the host's loopback interface at 10.0.2.2; connect_device()
+        # checks that and falls back to adb reverse.
         self.device_url = f"http://10.0.2.2:{port}"
+        self.route = "not checked"
         self.fcm = fcm_credentials()
         self.proc: subprocess.Popen | None = None
         self.creds: dict[str, str] = {}
@@ -76,6 +78,32 @@ class TestBackend:
         if self.proc and self.proc.poll() is None:
             self.proc.terminate()
             self.proc.wait(timeout=10)
+
+    def connect_device(self, adb) -> str:
+        """Choose how the phone reaches this backend; returns the route and records it in
+        network.txt. The emulator's alias for the host (10.0.2.2) is preferred: that traffic
+        leaves the phone on its ordinary network, so Doze and background limits apply to it as
+        on a real phone. If the phone cannot reach it, adb reverse carries the traffic to the
+        phone's own 127.0.0.1 instead."""
+        lines = []
+
+        def probe(host: str) -> bool:
+            reply = adb.http_probe(host, self.port).strip()
+            first = reply.splitlines()[0] if reply else "(no reply)"
+            lines.append(f"probe {host}:{self.port}/health -> {first}")
+            return first.startswith("HTTP/") and " 200 " in first
+
+        if probe("10.0.2.2"):
+            self.device_url, self.route = f"http://10.0.2.2:{self.port}", "10.0.2.2 (emulator host alias)"
+        else:
+            adb.reverse(self.port)
+            reached = probe("127.0.0.1")
+            self.device_url = f"http://127.0.0.1:{self.port}"
+            self.route = "adb reverse to 127.0.0.1" + ("" if reached else " (unverified: the probe got no reply)")
+        text = "\n".join([f"route: {self.route}", *lines, "", adb.network_summary().strip(), ""])
+        (self.workdir / "network.txt").write_text(text)
+        print(text)
+        return self.route
 
     # ---------------------------------------------------------------- provisioning
 
