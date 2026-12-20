@@ -174,8 +174,8 @@ jobs:
             grep -i -E "AudioFlinger|AudioTrack|underrun|audioserver|MediaPlayer|VolumeDialog" "$f" | tail -n 120 || true
             echo "::endgroup::"
           done
-          echo "::group::WAVs of failed and local-alarm tests (gzip+base64, see e2e/dump_failures.py)"
-          python e2e/dump_failures.py "$ARTIFACTS" --also local_alarm || true
+          echo "::group::WAVs of failed tests (gzip+base64, see e2e/dump_failures.py)"
+          python e2e/dump_failures.py "$ARTIFACTS" || true
           echo "::endgroup::"
           if [ -e "$ARTIFACTS/metrics.jsonl" ]; then
             echo "::group::metrics.jsonl"; cat "$ARTIFACTS/metrics.jsonl"; echo "::endgroup::"
