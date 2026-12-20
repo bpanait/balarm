@@ -5,6 +5,7 @@ Examples:
   balarm-admin pair alice-pixel bob-galaxy
   balarm-admin send --from alice-pixel --to bob-galaxy
   balarm-admin status <alarm-id>
+  balarm-admin backup /var/lib/balarm/backups --keep 14
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ import json
 import sys
 import time
 import uuid
+from pathlib import Path
 from urllib.parse import urlencode
 
 from . import db, service
@@ -22,12 +24,34 @@ from .push import sender_from_settings
 from .timeutil import Clock
 
 
-def enrollment_link(server: str, credential: str, peers: list[str]) -> str:
+def _enrollment_query(server: str, credential: str, peers: list[str]) -> str:
     device_id, _, secret = credential.partition(".")
     query = {"server": server.rstrip("/"), "device": device_id, "secret": secret}
     if peers:
         query["peers"] = ",".join(peers)
-    return "balarm://enroll?" + urlencode(query)
+    return urlencode(query)
+
+
+def enrollment_link(server: str, credential: str, peers: list[str]) -> str:
+    return "balarm://enroll?" + _enrollment_query(server, credential, peers)
+
+
+def enrollment_page_link(server: str, credential: str, peers: list[str]) -> str | None:
+    """An https:// link to the server's /enroll page, which hands the balarm:// link to the app.
+    Messaging apps make it tappable, unlike balarm:// links. The secret is in the fragment
+    (after #), which browsers never send to the server, so it stays out of server logs."""
+    if not server.startswith("https://"):
+        return None
+    return f"{server.rstrip('/')}/enroll#" + _enrollment_query(server, credential, peers)
+
+
+def print_enrollment(server: str, credential: str, peers: list[str]) -> None:
+    print("Enrollment link (shown once; treat it like a password):")
+    print(enrollment_link(server, credential, peers))
+    page = enrollment_page_link(server, credential, peers)
+    if page:
+        print("The same, as a link to tap on the phone (Chrome opens it and passes it to Balarm):")
+        print(page)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -72,6 +96,10 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("purge", help="delete alarm records older than the retention period")
     p.add_argument("--days", type=int, default=None)
 
+    p = sub.add_parser("backup", help="write a consistent copy of the database; keep the newest copies")
+    p.add_argument("directory")
+    p.add_argument("--keep", type=int, default=14, help="how many copies to keep (default 14)")
+
     args = parser.parse_args(argv)
     settings = Settings.from_env()
     clock = Clock()
@@ -83,11 +111,10 @@ def main(argv: list[str] | None = None) -> int:
             print(f"database ready at {settings.db_path}")
         elif args.cmd == "create-device":
             cred = service.create_device(conn, clock, args.device_id, args.display_name)
-            print("Enrollment link (shown once; treat it like a password):")
-            print(enrollment_link(args.server, cred, args.peer))
+            print_enrollment(args.server, cred, args.peer)
         elif args.cmd == "rotate-credential":
             cred = service.rotate_credential(conn, args.device_id)
-            print(enrollment_link(args.server, cred, args.peer))
+            print_enrollment(args.server, cred, args.peer)
         elif args.cmd == "revoke-device":
             service.revoke_device(conn, clock, args.device_id)
             print(f"revoked {args.device_id}")
@@ -116,6 +143,8 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(service.get_alarm_view(conn, clock, args.alarm_id), indent=2))
         elif args.cmd == "purge":
             print(f"deleted {service.purge(conn, clock, args.days or settings.retention_days)} alarm(s)")
+        elif args.cmd == "backup":
+            print(f"wrote {db.backup(conn, Path(args.directory), args.keep)}")
     except service.ServiceError as exc:
         print(f"error: {exc.code}: {exc.message} {exc.extra or ''}", file=sys.stderr)
         return 1

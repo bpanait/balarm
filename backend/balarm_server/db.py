@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import os
 import sqlite3
+import time
 from contextlib import contextmanager
 from importlib import resources
+from pathlib import Path
 from typing import Iterator
 
 
@@ -56,3 +59,22 @@ def transaction(conn: sqlite3.Connection, immediate: bool = False) -> Iterator[s
         raise
     else:
         conn.execute("COMMIT")
+
+
+def backup(conn: sqlite3.Connection, directory: Path, keep: int = 14) -> Path:
+    """Write a consistent copy of the live database (safe while the server is writing) as
+    balarm-YYYYMMDDTHHMMSSZ.db, then delete all but the newest `keep` copies."""
+    if keep < 1:
+        raise ValueError("keep must be at least 1")
+    directory.mkdir(parents=True, exist_ok=True)
+    target = directory / time.strftime("balarm-%Y%m%dT%H%M%SZ.db", time.gmtime())
+    partial = target.with_name(target.name + ".partial")
+    copy = sqlite3.connect(partial)
+    try:
+        conn.backup(copy)
+    finally:
+        copy.close()
+    os.replace(partial, target)
+    for old in sorted(directory.glob("balarm-*.db"))[:-keep]:
+        old.unlink()
+    return target

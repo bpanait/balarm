@@ -19,6 +19,9 @@ GitHub Actions. No sender UI or pairing flow yet (M1). Devices are provisioned w
 | `tools/make_alarm_wav.py` | Generates the alarm sound (the harness recognizes its sweeps and tones). |
 | `scripts/install-android-sdk.sh` | Installs the SDK packages used locally and in CI. |
 | `scripts/start-emulator.sh` | Creates the E2E AVD and boots it headless with bounded waits (CI). |
+| `deploy/` | Server install on a shared VPS: check, install, update, uninstall; systemd units with resource caps; Caddy or nginx site; download and enrollment pages. |
+| `docs/deploy.md` | Step-by-step guide to running the server on the droplet. |
+| `docs/phone-checklist.md` | Manual checks on the real Pixel and Samsung (M0 exit gate). |
 
 ## Tests
 
@@ -66,16 +69,12 @@ Use a dedicated test project; never point CI at the phones you use day to day.
    or with the GitHub CLI: `gh secret set FIREBASE_SERVICE_ACCOUNT_JSON < key.json`.
 5. Delete the downloaded key file. Neither file is ever committed (`.gitignore` blocks both).
 
-## Provisioning phones (M0)
+## Running it for real (M0)
 
-```bash
-export BALARM_DB_PATH=/var/lib/balarm/balarm.db BALARM_PUSH=fcm BALARM_FCM_CREDENTIALS=/etc/balarm/fcm.json
-balarm-admin create-device alice-pixel "Alice's Pixel" --server https://balarm.example.com --peer bob-galaxy
-balarm-admin create-device bob-galaxy "Bob's Galaxy"  --server https://balarm.example.com --peer alice-pixel
-balarm-admin pair alice-pixel bob-galaxy
-balarm-admin send --from alice-pixel --to bob-galaxy --watch 30
-```
-
-Each `create-device` prints a one-time `balarm://enroll?...` link containing the device credential;
-open it on that phone and confirm. The readiness screen lists what still needs fixing
-(notifications, Alarms & reminders access, Do Not Disturb, battery restrictions).
+[docs/deploy.md](docs/deploy.md) installs the server on a droplet that already runs other apps,
+without disturbing them, and covers creating the two phones' accounts with `balarm-admin`. Each
+`create-device` prints a one-time link containing the device credential, both as `balarm://enroll?…`
+and as an `https://…/enroll#…` page link that messaging apps make tappable; the secret stays in the
+part after `#`, which browsers never send to the server. The app's readiness screen lists what still
+needs fixing (notifications, Alarms & reminders access, Do Not Disturb, battery restrictions).
+Then work through [docs/phone-checklist.md](docs/phone-checklist.md) on both phones.

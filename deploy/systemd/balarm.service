@@ -1,0 +1,54 @@
+# Balarm backend. Installed by deploy/install.sh; removed by deploy/uninstall.sh.
+[Unit]
+Description=Balarm backend (remote phone alarm)
+After=network-online.target
+Wants=network-online.target
+# If it keeps failing (e.g. the FCM key is missing), stop retrying instead of looping.
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=exec
+User=balarm
+Group=balarm
+EnvironmentFile=/etc/balarm/balarm.env
+WorkingDirectory=/var/lib/balarm
+ExecStart=/opt/balarm/venv/bin/uvicorn --factory balarm_server.app:app_from_env \
+    --host 127.0.0.1 --port ${BALARM_PORT} --proxy-headers --forwarded-allow-ips 127.0.0.1 \
+    --limit-concurrency 32 --timeout-keep-alive 5
+Restart=on-failure
+RestartSec=5
+StateDirectory=balarm
+StateDirectoryMode=0750
+UMask=0027
+
+# Share a small machine politely: other services win CPU and disk contention, and Balarm
+# cannot grow past these limits (it typically uses about 80 MB).
+CPUWeight=50
+IOWeight=50
+MemoryHigh=160M
+MemoryMax=256M
+TasksMax=64
+
+# Hardening: Balarm can write only its own data directory.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

@@ -25,6 +25,18 @@ jobs:
       - run: pytest -q
         working-directory: backend
 
+  deploy:
+    name: Deploy scripts
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: shellcheck
+        run: |
+          cd deploy
+          shellcheck -x -P SCRIPTDIR -s bash lib.sh check.sh install.sh update.sh uninstall.sh publish-apk.sh
+          shellcheck -s sh balarm-admin
+
   harness:
     name: E2E harness (offline)
     runs-on: ubuntu-latest

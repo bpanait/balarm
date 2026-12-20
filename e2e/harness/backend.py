@@ -88,9 +88,9 @@ class TestBackend:
         lines = []
 
         def probe(host: str) -> bool:
-            reply = adb.http_probe(host, self.port).strip()
-            first = reply.splitlines()[0] if reply else "(no reply)"
-            lines.append(f"probe {host}:{self.port}/health -> {first}")
+            reply = adb.http_probe(host, self.port).strip().splitlines()
+            first = reply[0] if reply else "(no reply)"
+            lines.append(f"probe {host}:{self.port}/health -> {' | '.join(reply[:3] + reply[3:][-1:]) or first}")
             return first.startswith("HTTP/") and " 200 " in first
 
         if probe("10.0.2.2"):

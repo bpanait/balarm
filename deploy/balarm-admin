@@ -1,0 +1,19 @@
+#!/bin/sh
+# balarm-admin on the server: runs the admin tool as the service's user with the service's
+# settings, so files it creates belong to Balarm. Installed as /usr/local/bin/balarm-admin.
+#   sudo balarm-admin list-devices
+#   sudo balarm-admin create-device alice-pixel "Alice's Pixel" --peer bob-galaxy
+# create-device and rotate-credential use this server's address unless --server is given.
+set -eu
+[ "$(id -u)" -eq 0 ] || exec sudo "$0" "$@"
+
+if [ "${1:-}" = create-device ] || [ "${1:-}" = rotate-credential ]; then
+  case " $* " in
+    *" --server "* | *" --server="*) ;;
+    *) url=$(sed -n 's/^BALARM_PUBLIC_URL=//p' /etc/balarm/balarm.env); set -- "$@" --server "$url" ;;
+  esac
+fi
+
+exec systemd-run --quiet --pipe --wait --collect --uid=balarm --gid=balarm \
+  --property=EnvironmentFile=/etc/balarm/balarm.env --working-directory=/var/lib/balarm \
+  --property=Nice=10 /opt/balarm/venv/bin/balarm-admin "$@"

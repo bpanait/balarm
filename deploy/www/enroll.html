@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<title>Connect Balarm</title>
+<link rel="stylesheet" href="/site.css">
+</head>
+<body>
+<main>
+  <h1>Connect Balarm</h1>
+
+  <section id="ready" hidden>
+    <p>This link connects Balarm on this phone as <strong id="device"></strong>.</p>
+    <a class="button" id="open" href="#">Open in Balarm</a>
+    <p class="small">Nothing happens? Install the app first from the <a href="/">download page</a>,
+      then tap the link you were sent again. If the link opened inside a messaging app, choose
+      <em>Open in Chrome</em> from its menu.</p>
+    <p class="small">Treat the link like a password: anyone who has it can connect a phone as
+      you until it is used. Ask for a new one if it was shared by mistake.</p>
+  </section>
+
+  <section id="broken" hidden>
+    <p>This enrollment link is incomplete. Copy the whole link from the message you were sent,
+      including everything after <code>#</code>.</p>
+  </section>
+</main>
+<script src="/enroll.js"></script>
+</body>
+</html>

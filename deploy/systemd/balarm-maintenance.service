@@ -1,0 +1,34 @@
+# Nightly database backup and cleanup of old alarm records. Started by balarm-maintenance.timer.
+[Unit]
+Description=Balarm nightly backup and cleanup
+
+[Service]
+Type=oneshot
+User=balarm
+Group=balarm
+EnvironmentFile=/etc/balarm/balarm.env
+WorkingDirectory=/var/lib/balarm
+ExecStart=/opt/balarm/venv/bin/balarm-admin backup /var/lib/balarm/backups --keep 14
+ExecStart=/opt/balarm/venv/bin/balarm-admin purge
+StateDirectory=balarm
+UMask=0027
+
+# Lowest priority: runs only on otherwise idle CPU and disk time.
+Nice=19
+CPUWeight=10
+IOSchedulingClass=idle
+IOWeight=10
+MemoryMax=128M
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+CapabilityBoundingSet=

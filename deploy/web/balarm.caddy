@@ -1,0 +1,31 @@
+# Balarm site. Installed by deploy/install.sh as /etc/caddy/balarm.caddy and pulled into the
+# main Caddyfile by one "import" line; deploy/uninstall.sh removes both. Other sites are untouched.
+@DOMAIN@ {
+	encode gzip
+
+	@api path /health /devices/* /alarms /alarms/*
+	handle @api {
+		request_body {
+			max_size 64KB
+		}
+		reverse_proxy 127.0.0.1:@PORT@
+	}
+
+	# Download page, enrollment page and the app file.
+	handle {
+		root * /srv/balarm/www
+		try_files {path} {path}.html
+		file_server
+	}
+
+	@apk path *.apk
+	header @apk Content-Type application/vnd.android.package-archive
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		X-Frame-Options DENY
+		Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+		-Server
+	}
+}
