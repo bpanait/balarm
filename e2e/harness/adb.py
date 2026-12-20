@@ -19,6 +19,8 @@ from pathlib import Path
 from . import PACKAGE
 
 STREAM_ALARM = 4
+# logcat filter for Adb.app_log: everything else silenced.
+APP_LOG_TAGS = ("Balarm:V", "FirebaseMessaging:V", "FirebaseInstallations:V", "FirebaseApp:V", "WM-WorkerWrapper:V", "*:S")
 RINGER_MODES = {"SILENT": 0, "VIBRATE": 1, "NORMAL": 2}
 
 
@@ -460,6 +462,10 @@ class Adb:
 
     def logcat(self, filter_spec: str = "*:I") -> str:
         return self.run("logcat", "-d", "-v", "threadtime", filter_spec, check=False, timeout=60)
+
+    def app_log(self) -> str:
+        """The app's own lines plus Firebase and WorkManager, which explain push registration."""
+        return self.run("logcat", "-d", "-v", "threadtime", *APP_LOG_TAGS, check=False, timeout=60)
 
     def _wait(self, predicate, what: str, timeout: float = 15, interval: float = 0.5) -> None:
         deadline = time.time() + timeout

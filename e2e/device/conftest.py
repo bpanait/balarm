@@ -33,6 +33,13 @@ def pytest_collection_modifyitems(items):
         item.add_marker(pytest.mark.device)
 
 
+def keep_app_log(adb: Adb, artifacts: Path) -> None:
+    """Append the app's, Firebase's and WorkManager's lines since the last logcat clear to
+    app.log, so registration and other background work stays visible for the whole session."""
+    with open(artifacts / "app.log", "a") as f:
+        f.write(adb.app_log())
+
+
 @pytest.fixture(scope="session")
 def artifacts() -> Path:
     ARTIFACTS.mkdir(parents=True, exist_ok=True)
@@ -117,6 +124,7 @@ def fcm_ready(phone, backend, artifacts) -> dict:
         return backend.wait_for_registration(RECEIVER, timeout=300)
     except TimeoutError:
         (artifacts / "registration-failure.logcat.txt").write_text(phone.adb.logcat())
+        keep_app_log(phone.adb, artifacts)
         raise
 
 
@@ -124,6 +132,7 @@ def fcm_ready(phone, backend, artifacts) -> dict:
 def record(request, artifacts, adb, capture):
     """Per-test metrics line, logcat and audio excerpt. Failures keep their evidence."""
     data: dict = {"test": request.node.name, "started": time.time()}
+    keep_app_log(adb, artifacts)  # the clear below would lose it
     adb.logcat_clear()
     yield data
     data["finished"] = time.time()

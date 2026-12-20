@@ -150,6 +150,8 @@ jobs:
         timeout-minutes: 3
         run: |
           timeout 60 adb -s emulator-5554 logcat -d -v threadtime > "$ARTIFACTS/logcat-full.txt" 2>&1 || true
+          timeout 30 adb -s emulator-5554 logcat -d -v threadtime Balarm:V FirebaseMessaging:V FirebaseInstallations:V \
+            FirebaseApp:V WM-WorkerWrapper:V '*:S' >> "$ARTIFACTS/app.log" 2>&1 || true
           timeout 20 adb -s emulator-5554 emu kill || true
           pkill -INT parec || true
           ls -la "$ARTIFACTS"
@@ -164,6 +166,12 @@ jobs:
             echo "::group::logcat-full.txt (app tags, crashes, ANRs)"
             grep -E " Balarm|BALARM_|AndroidRuntime|ANR in" "$ARTIFACTS/logcat-full.txt" | tail -n 300 || true
             echo "::endgroup::"
+          fi
+          if [ -e "$ARTIFACTS/app.log" ]; then
+            echo "::group::app.log (app, Firebase and WorkManager lines, whole session)"; tail -n 300 "$ARTIFACTS/app.log" | cut -c 1-400; echo "::endgroup::"
+          fi
+          if [ -e "$ARTIFACTS/backend.log" ]; then
+            echo "::group::backend.log"; tail -n 200 "$ARTIFACTS/backend.log" | cut -c 1-300; echo "::endgroup::"
           fi
           if [ -e "$ARTIFACTS/adb.log" ]; then
             echo "::group::adb.log (last 150 commands)"; tail -n 150 "$ARTIFACTS/adb.log" | cut -c 1-300; echo "::endgroup::"
