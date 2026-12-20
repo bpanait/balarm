@@ -81,7 +81,9 @@ jobs:
       - name: Build E2E APK
         timeout-minutes: 15
         working-directory: android
-        run: ./gradlew --no-daemon :app:assembleE2e
+        # One retry: a fresh runner downloads every dependency, and a repository hiccup once
+        # reported Kotlin's standard library as missing while the CI build found it.
+        run: ./gradlew --no-daemon :app:assembleE2e || { sleep 30; ./gradlew --no-daemon --refresh-dependencies :app:assembleE2e; }
 
       - name: Python harness
         run: pip install -r e2e/requirements.txt -e backend

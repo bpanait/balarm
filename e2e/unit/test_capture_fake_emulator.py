@@ -77,8 +77,9 @@ def test_onset_presence_and_stop_are_measured(fake, alarm):
         t_start = time.time()
         onset = cap.wait_for_alarm(after=t_start, timeout=5)
         assert abs(onset.epoch - fake.marks["segment1"]) < 0.15
-        # Heard once the first period's falling sweep has played (1.1 s into the period).
-        assert abs(onset.confirmed - (fake.marks["segment1"] + 1.1)) < 0.15
+        # Heard once the first period's falling sweep has begun (0.8 s into the period); on a live
+        # stream that can be as soon as its first few milliseconds have arrived.
+        assert fake.marks["segment1"] + 0.8 - 0.05 <= onset.confirmed <= fake.marks["segment1"] + 1.1 + 0.15
         assert cap.assert_present(onset.epoch, onset.epoch + 3.0)["windows_heard"] == "1/1"
         stop = cap.wait_for_stop(after=onset.epoch, timeout=5)
         # The diagnostic waveform score needs whole periods: score a window around the alarm.
