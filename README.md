@@ -46,9 +46,10 @@ Each E2E alarm test checks three things, none of them the app's own report of it
 A waveform match score is recorded as a diagnostic of audio quality only. A broken capture path is
 reported as an infrastructure **error**, not a pass.
 Local-alarm tests run without Firebase; the remote-alarm tests are skipped until the secrets below exist.
-The phone reaches the test backend at the emulator's host alias `10.0.2.2` when it can, so its
-traffic is subject to Doze like a real phone's. If not, the harness falls back to `adb reverse`
-(`127.0.0.1` on the phone), and the run summary says which route was used.
+The phone reaches the test backend over `adb reverse` (`127.0.0.1` on the phone): on GitHub's
+runners its connections to the emulator's host alias `10.0.2.2` timed out. One consequence: the
+phone's status reports to the test backend travel over loopback, which Doze does not restrict, so
+the Doze tests prove the alarm rings but not that those reports get out during Doze.
 
 The E2E workflow runs on pushes that touch the app, backend or harness, and on demand (**Actions →
 E2E (emulator) → Run workflow**, with an optional `pytest -k` filter). `scripts/start-emulator.sh` boots the emulator with
