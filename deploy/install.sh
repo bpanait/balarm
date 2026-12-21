@@ -45,7 +45,7 @@ plan() { say "  - $*"; }
 id balarm > /dev/null 2>&1 || plan "create the system user 'balarm' (cannot log in)"
 plan "install the Balarm server into its own Python environment, $VENV"
 plan "settings in $ETC, data and nightly backups in $STATE, web pages in $WWW"
-plan "systemd: balarm.service on 127.0.0.1:$PORT (capped at 256 MB, lower CPU priority than other services) and a nightly backup timer"
+plan "systemd: balarm.service on 127.0.0.1:$PORT (capped at 192 MB, lower CPU priority than other services) and a nightly backup timer"
 case $WEB in
   caddy | none) plan "add $CADDY_SITE and one import line to $CADDY_MAIN, check the configuration, reload Caddy gracefully (a free Let's Encrypt certificate for $DOMAIN, under their terms)" ;;
   nginx) plan "add a site file for $DOMAIN to nginx, check with nginx -t, reload gracefully; a free Let's Encrypt certificate via certbot (you agree to their terms)" ;;

@@ -121,8 +121,8 @@ report() {
   if [ "$PY_OK" = 1 ]; then ok "Python $PY_VERSION (3.11 or newer needed)"
   else bad "Python $PY_VERSION is too old: Balarm needs 3.11+ (Ubuntu 24.04 or Debian 12 have it). Nothing else's Python is changed."; blocked=1; fi
   if [ "$VENV_OK" = 1 ]; then ok "Python can make private environments"; else warn "python3-venv is missing; the installer adds it (no other package is upgraded)"; fi
-  if [ "$MEM_AVAIL_MB" -lt 200 ]; then warn "only ${MEM_AVAIL_MB} MB RAM available; Balarm typically uses about 80 MB and is capped at 256 MB"
-  else ok "memory: Balarm typically uses about 80 MB and is capped at 256 MB"; fi
+  if [ "$MEM_AVAIL_MB" -lt 200 ]; then warn "only ${MEM_AVAIL_MB} MB RAM available; Balarm typically uses about 80 MB and is capped at 192 MB"
+  else ok "memory: Balarm typically uses about 80 MB and is capped at 192 MB"; fi
   if [ "$DISK_FREE_MB" -lt "$MIN_FREE_MB" ]; then bad "only ${DISK_FREE_MB} MB free disk; needs ${MIN_FREE_MB} MB"; blocked=1
   else ok "disk: about 50 MB for the program, a few MB of data, 14 nightly backups"; fi
 

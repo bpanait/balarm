@@ -12,7 +12,7 @@ It serves three things at one web address, for example `https://balarm.yourdomai
 - **It looks before it changes anything.** `check.sh` only inspects the machine. `install.sh`
   prints its full plan and waits for your "y" before changing anything.
 - **Other apps keep priority.** Balarm runs as its own user with lower CPU and disk priority
-  than everything else. A hard memory cap of 256 MB stops it from ever squeezing other apps; it
+  than everything else. A hard memory cap of 192 MB stops it from ever squeezing other apps; it
   normally uses about 80 MB.
   The nightly backup runs at the lowest priority.
 - **Your web server is shared, not replaced.** If Caddy or nginx already serves your other

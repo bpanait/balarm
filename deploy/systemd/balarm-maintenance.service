@@ -18,7 +18,7 @@ Nice=19
 CPUWeight=10
 IOSchedulingClass=idle
 IOWeight=10
-MemoryMax=128M
+MemoryMax=96M
 
 NoNewPrivileges=yes
 ProtectSystem=strict

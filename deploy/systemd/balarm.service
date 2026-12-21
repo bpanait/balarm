@@ -26,8 +26,8 @@ UMask=0027
 # cannot grow past these limits (it typically uses about 80 MB).
 CPUWeight=50
 IOWeight=50
-MemoryHigh=160M
-MemoryMax=256M
+MemoryHigh=128M
+MemoryMax=192M
 TasksMax=64
 
 # Hardening: Balarm can write only its own data directory.
