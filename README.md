@@ -6,16 +6,29 @@ on silent. See [docs/design.md](docs/design.md) for the full design.
 > Balarm is a best-effort attention request, **not** a safety or emergency system. Push delivery is
 > not guaranteed, and FCM's terms prohibit high-risk uses. In an emergency, call emergency services.
 
-**Status: M0 (de-risking the native alarm).** Built and unit-tested; emulator end-to-end runs on
-GitHub Actions. No sender UI or pairing flow yet (M1). Devices are provisioned with `balarm-admin`.
+**Status: M1 (usable two-person app), app features done.** On the emulator, every feature below
+passes end-to-end on GitHub Actions. Still to do: the real-phone checks (M0 exit gate), signed builds
+for real installs, the droplet install and an update test on the phones.
+
+What the app does:
+- **Pairing:** a one-time setup link from the server for the first phone. After that, **Invite
+  someone** (QR code or link, valid 10 minutes, single use), and **Unpair** from either side.
+- **Ringing:** hold **Ring <name>** for a second. A status screen follows it live: sent, got it,
+  ringing, dismissed or ran out. It warns when the other phone hasn't confirmed after 5 and
+  10 seconds, and never claims anyone heard the alarm.
+- **Receiving:** a looping alarm-usage sound with a Dismiss notification, even on silent or with
+  the alarm volume at zero. Expired, duplicate or unpaired requests never ring.
+- **Settings**, per phone: receive alarms on/off, loudness floor, vibration, and how long it rings
+  at most.
+- **Readiness checks**, with links to fix each problem.
 
 ## Layout
 
 | Path | What |
 |---|---|
-| `android/` | Kotlin app (min SDK 34, target SDK 37). FCM receiver, foreground alarm service, readiness screen. |
-| `backend/` | FastAPI + SQLite. Devices, pairings, alarm requests, FCM HTTP v1 dispatch, receiver events. |
-| `e2e/` | Python harness: emulator control over ADB, Android's playback record, virtual-speaker capture over emulator gRPC, alarm recognition by its sounds. |
+| `android/` | Kotlin app (min SDK 34, target SDK 37). Pairing, Ring button and live status, FCM receiver, foreground alarm service, settings, readiness checks. |
+| `backend/` | FastAPI + SQLite. Devices, invitations and pairings, alarm requests, FCM HTTP v1 dispatch, receiver events. |
+| `e2e/` | Python harness: emulator control over ADB, Android's playback record, virtual-speaker capture over emulator gRPC, alarm recognition by its sounds, and "virtual" phones the harness plays over the API. |
 | `tools/make_alarm_wav.py` | Generates the alarm sound (the harness recognizes its sweeps and tones). |
 | `scripts/install-android-sdk.sh` | Installs the SDK packages used locally and in CI. |
 | `scripts/start-emulator.sh` | Creates the E2E AVD and boots it headless with bounded waits (CI). |
