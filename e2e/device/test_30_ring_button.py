@@ -42,7 +42,7 @@ def test_ring_button_appears_for_each_paired_phone(clean_phone, backend):
     backend.create_device(RINGER)
     backend.create_virtual_phone(ROBIN)
     backend.pair(RINGER, ROBIN)
-    clean_phone.enroll(backend.link_for(RINGER, [ROBIN]))
+    clean_phone.enroll(backend.link_for(RINGER, [ROBIN]), RINGER)
     clean_phone.launch_fresh()
     clean_phone.wait_for_text(f"Ring {ROBIN}")
     clean_phone.wait_for_text("Press and hold for a second.")

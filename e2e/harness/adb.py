@@ -309,6 +309,28 @@ class Adb:
     def tap_label(self, label: str, timeout: float = 10) -> None:
         self.tap(*self.wait_for_node(label, timeout).center)
 
+    def screen_size(self) -> tuple[int, int]:
+        m = re.search(r"(\d+)x(\d+)\s*$", self.shell("wm size").strip())
+        return (int(m.group(1)), int(m.group(2))) if m else (1080, 2400)
+
+    def scroll_down(self) -> None:
+        """Drag the content up by about a third of the screen. Only on scrollable screens with no
+        dialog open: a drag outside a dialog would dismiss it."""
+        w, h = self.screen_size()
+        self.shell(f"input swipe {w // 2} {h * 7 // 10} {w // 2} {h * 3 // 10} 400")
+        time.sleep(0.5)
+
+    def find_scrolling(self, label: str, max_scrolls: int = 4) -> UiNode:
+        """uiautomator only reports what is on screen: scroll down until `label` shows."""
+        for attempt in range(max_scrolls + 1):
+            nodes = self.ui_nodes()
+            node = find_node(nodes, label)
+            if node:
+                return node
+            if attempt < max_scrolls:
+                self.scroll_down()
+        raise DeviceStateError(f"no element labelled {label!r}, even after scrolling; {self.describe_screen(nodes)}")
+
     def hold_label(self, label: str, hold_ms: int, timeout: float = 10) -> None:
         """Press and hold (a swipe that doesn't move)."""
         x, y = self.wait_for_node(label, timeout).center

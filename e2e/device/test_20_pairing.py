@@ -103,8 +103,7 @@ def test_setup_link_gives_the_phone_a_new_identity(clean_phone, backend, fcm_rea
 @pytest.mark.fcm
 def test_phone_invites_and_the_other_phone_can_ring_it(clean_phone, backend, capture, capture_verified, fcm_ready, record):
     need("phone")
-    clean_phone.launch()
-    clean_phone.adb.tap_label("Invite someone")
+    clean_phone.tap_on_main_screen("Invite someone")
     link = clean_phone.read_invite_link()
     record["invite_link_kind"] = link.split(":", 1)[0]
     code = parse_qs(urlsplit(link).query or urlsplit(link).fragment)["code"][0]
@@ -144,8 +143,7 @@ def test_used_invitation_is_refused_with_an_explanation(clean_phone, backend, fc
 @pytest.mark.fcm
 def test_unpair_on_the_phone_stops_both_the_server_and_the_phone(clean_phone, backend, capture, capture_verified, fcm_ready, record):
     need("phone", "sam")
-    clean_phone.launch()
-    clean_phone.adb.tap_label("Unpair ci-sam")
+    clean_phone.tap_on_main_screen("Unpair ci-sam")
     clean_phone.confirm("Unpair from ci-sam?")
     # The server hears about it in the background.
     wait_until(lambda: backend.peers(ids["sam"]) == [], "the server to end the pairing", 30)

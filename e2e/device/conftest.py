@@ -84,7 +84,7 @@ def phone(adb, installed, backend, artifacts) -> Phone:
     p = Phone(adb)
     backend.connect_device(adb)
     try:
-        p.enroll(backend.link_for(RECEIVER, [SENDER]))
+        p.enroll(backend.link_for(RECEIVER, [SENDER]), RECEIVER)
     except Exception:
         (artifacts / "enroll-failure.logcat.txt").write_text(adb.logcat())
         adb.screenshot(artifacts / "enroll-failure.png")

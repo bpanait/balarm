@@ -98,11 +98,18 @@ class Phone:
             if not self.adb.dismiss_foreign_dialogs():
                 time.sleep(0.5)
 
-    def enroll(self, link: str) -> None:
+    def enroll(self, link: str, device_id: str) -> None:
         self.adb.wake_and_unlock()
         self.adb.open_uri(link, MAIN_ACTIVITY)
         self.adb.tap_label("Enroll")
-        self.wait_for_text("✓ Set up")
+        # Near the top of the main screen; the readiness list can be below the fold.
+        self.wait_for_text(f"This phone: {device_id}")
+
+    def tap_on_main_screen(self, label: str) -> None:
+        """Open the main screen from the top and tap `label`, scrolling to it if needed."""
+        self.launch_fresh()
+        self.wait_for_text("People")
+        self.adb.tap(*self.adb.find_scrolling(label).center)
 
     def screen_texts(self) -> list[str]:
         return [n.text or n.desc for n in self.adb.ui_nodes() if n.text or n.desc]
@@ -135,9 +142,7 @@ class Phone:
             time.sleep(0.5)
 
     def start_local_test_alarm(self) -> None:
-        self.adb.wake_and_unlock()
-        self.launch()
-        self.adb.tap_label("Test alarm locally")
+        self.tap_on_main_screen("Test alarm locally")
 
     def configure(self, state: str) -> dict:
         """Apply a named state; returns what was verified, for the test record."""
@@ -205,8 +210,7 @@ class Phone:
         # Android first avoids a slow screen dump when nothing is playing.
         try:
             if self.playback()["playing"]:
-                self.launch()
-                self.adb.tap_label("Stop alarm", timeout=5)
+                self.tap_on_main_screen("Stop alarm")
         except DeviceStateError:
             pass
         if self.baseline_alarm_volume is not None:
