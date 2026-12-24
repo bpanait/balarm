@@ -294,18 +294,25 @@ class Adb:
             time.sleep(1)
         raise DeviceStateError(f"uiautomator dump failed: {last.strip()[-300:]}")
 
-    def tap_label(self, label: str, timeout: float = 10) -> None:
+    def wait_for_node(self, label: str, timeout: float = 10) -> UiNode:
         deadline = time.time() + timeout
         while True:
             nodes = self.ui_nodes()
             node = find_node(nodes, label)
             if node:
-                self.tap(*node.center)
-                return
+                return node
             if time.time() >= deadline:
                 raise DeviceStateError(f"no on-screen element labelled {label!r}; {self.describe_screen(nodes)}")
             if not self.dismiss_foreign_dialogs():
                 time.sleep(0.5)
+
+    def tap_label(self, label: str, timeout: float = 10) -> None:
+        self.tap(*self.wait_for_node(label, timeout).center)
+
+    def hold_label(self, label: str, hold_ms: int, timeout: float = 10) -> None:
+        """Press and hold (a swipe that doesn't move)."""
+        x, y = self.wait_for_node(label, timeout).center
+        self.shell(f"input swipe {x} {y} {x} {y} {hold_ms}", timeout=hold_ms / 1000 + 30)
 
     def tap_resource(self, resource_id: str, timeout: float = 10) -> None:
         """Tap by view ID, e.g. android:id/button1 (a dialog's positive button), when the same

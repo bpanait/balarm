@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -17,6 +18,9 @@ from balarm_server.push import FcmV1Sender, PushMessage, PushResult
 from balarm_server.timeutil import Clock
 
 from . import PACKAGE
+from .server import VIRTUAL_PREFIX
+
+E2E_DIR = Path(__file__).resolve().parent.parent
 
 
 def fcm_credentials() -> str | None:
@@ -31,6 +35,7 @@ class TestBackend:
         self.workdir = workdir
         self.port = port
         self.db_path = workdir / "e2e.db"
+        self.virtual_pushes = workdir / "virtual-pushes.jsonl"
         self.base_url = f"http://127.0.0.1:{port}"
         self.device_url = f"http://127.0.0.1:{port}"  # on the phone, once connect_device() ran
         self.route = "not connected"
@@ -50,10 +55,13 @@ class TestBackend:
             # Short test alarms are allowed; production keeps the default minimum.
             "BALARM_MIN_DURATION_SECONDS": "5",
             "BALARM_RATE_LIMIT_PER_MINUTE": "20",
+            "BALARM_E2E_VIRTUAL_PUSHES": str(self.virtual_pushes),
+            "PYTHONPATH": os.pathsep.join(filter(None, [str(E2E_DIR), os.environ.get("PYTHONPATH")])),
         }
         log = open(self.workdir / "backend.log", "ab")
         self.proc = subprocess.Popen(
-            [sys.executable, "-m", "uvicorn", "--factory", "balarm_server.app:app_from_env",
+            # The real app, plus phones the harness plays (harness/server.py).
+            [sys.executable, "-m", "uvicorn", "--factory", "harness.server:app",
              "--host", "127.0.0.1", "--port", str(self.port)],
             env=env, stdout=log, stderr=subprocess.STDOUT,
         )
@@ -188,6 +196,36 @@ class TestBackend:
         if row is None:
             raise AssertionError(f"no device named {name!r} on the server")
         return row["id"]
+
+    def create_virtual_phone(self, device_id: str) -> str:
+        """A phone only the harness plays: it can be rung (pushes land in virtual-pushes.jsonl)
+        and reports events through the API like the app would."""
+        self.create_device(device_id)
+        service.update_registration(self.conn, self.clock, device_id, None, VIRTUAL_PREFIX + device_id, "e2e", "e2e", "virtual")
+        return self.creds[device_id]
+
+    def virtual_pushes_to(self, device_id: str) -> list[dict]:
+        if not self.virtual_pushes.exists():
+            return []
+        out = []
+        for line in self.virtual_pushes.read_text().splitlines():
+            msg = json.loads(line)
+            if msg["address"] == VIRTUAL_PREFIX + device_id:
+                out.append(msg)
+        return out
+
+    def alarms_from(self, sender: str) -> list[dict]:
+        rows = self.conn.execute("SELECT * FROM alarms WHERE sender_id = ? ORDER BY created_at", (sender,)).fetchall()
+        return [dict(r) for r in rows]
+
+    def report(self, as_device: str, alarm_id: str, event_type: str, error_code: str | None = None) -> dict:
+        """Report an event as the (virtual) receiving phone would."""
+        body = {"event_id": str(uuid.uuid4()), "type": event_type, "device_time": self.clock.now().isoformat()}
+        if error_code:
+            body["error_code"] = error_code
+        r = self.api("POST", f"/alarms/{alarm_id}/events", as_device=as_device, json=body)
+        r.raise_for_status()
+        return r.json()
 
     def ring(self, sender: str, recipient: str, duration: int | None = None) -> httpx.Response:
         body = {"recipient_id": recipient, "idempotency_key": "e2e-" + uuid.uuid4().hex}

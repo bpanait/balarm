@@ -53,6 +53,12 @@ class BackendClient(private val serverUrl: String, private val credential: Strin
 
     fun whoAmI(): Response = request("GET", "/devices/me", null)
 
+    /** Repeating a request with the same [idempotencyKey] returns the original alarm, never a second one. */
+    fun ring(recipientId: String, idempotencyKey: String): Response =
+        request("POST", "/alarms", JSONObject().put("recipient_id", recipientId).put("idempotency_key", idempotencyKey))
+
+    fun alarm(alarmId: String): Response = request("GET", "/alarms/${encode(alarmId)}", null)
+
     fun previewInvitation(code: String): Response =
         request("POST", "/invitations/preview", JSONObject().put("code", code))
 

@@ -39,6 +39,11 @@
         </activity>
 
         <activity
+            android:name=".ui.RingActivity"
+            android:exported="false"
+            android:label="Ring" />
+
+        <activity
             android:name=".ui.InviteActivity"
             android:exported="false"
             android:label="Invite someone" />

@@ -35,8 +35,9 @@ import io.github.bpanait.balarm.ui.Ui.button
 import io.github.bpanait.balarm.ui.Ui.dp
 import io.github.bpanait.balarm.ui.Ui.header
 
-/** Main screen: who this phone is paired with, invitations, readiness checks and local controls. */
+/** Main screen: Ring buttons, who this phone is paired with, invitations, readiness checks and local controls. */
 class MainActivity : Activity() {
+    private lateinit var ringSection: LinearLayout
     private lateinit var people: LinearLayout
     private lateinit var inviteButton: Button
     private lateinit var checks: LinearLayout
@@ -66,6 +67,9 @@ class MainActivity : Activity() {
         })
         notice = TextView(this).apply { visibility = View.GONE; setPadding(0, pad / 2, 0, pad / 2) }
         column.addView(notice)
+
+        ringSection = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        column.addView(ringSection)
 
         column.addView(header("People"))
         people = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -339,6 +343,7 @@ class MainActivity : Activity() {
     // ---------------------------------------------------------------- screen
 
     private fun refresh() {
+        refreshRing()
         refreshPeople()
         checks.removeAllViews()
         for (check in Readiness.run(this)) {
@@ -361,6 +366,44 @@ class MainActivity : Activity() {
             store.volumeRecoveryNotice = null
             refresh()
         }
+    }
+
+    /** One big hold-to-ring button per paired phone that this phone may ring. */
+    private fun refreshRing() {
+        ringSection.removeAllViews()
+        if (config.enrollment() == null) return
+        val unpairing = config.unpairing
+        val peers = config.peers().filter { it.pairingId == null || it.pairingId !in unpairing }
+        if (peers.isEmpty()) return
+        ringSection.addView(header("Ring"))
+        val hint = TextView(this).apply {
+            text = "Press and hold for a second."
+            setPadding(0, 0, 0, dp(8))
+        }
+        for (peer in peers) {
+            val ring = HoldButton(
+                this,
+                "Ring ${peer.name}",
+                onFire = { RingActivity.start(this, peer.id, peer.name) },
+                onTooShort = { hint.text = "Keep holding to ring ${peer.name}." },
+                onConfirmRequest = { confirmRing(peer) },
+            )
+            ringSection.addView(
+                ring,
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                    .apply { bottomMargin = dp(8) },
+            )
+        }
+        ringSection.addView(hint)
+    }
+
+    private fun confirmRing(peer: Peer) {
+        AlertDialog.Builder(this)
+            .setTitle("Ring ${peer.name}?")
+            .setMessage("Its alarm will sound, even if the phone is silenced.")
+            .setPositiveButton("Ring") { _, _ -> RingActivity.start(this, peer.id, peer.name) }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private fun refreshPeople() {

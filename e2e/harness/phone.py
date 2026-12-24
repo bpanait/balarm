@@ -83,6 +83,11 @@ class Phone:
     def launch(self) -> None:
         self.adb.start_activity(MAIN_ACTIVITY)
 
+    def launch_fresh(self) -> None:
+        """The main screen with nothing on top of it (closes screens a test left open)."""
+        self.adb.wake_and_unlock()
+        self.adb.start_activity(MAIN_ACTIVITY, "--activity-clear-task")
+
     def wait_for_text(self, fragment: str, timeout: float = 15) -> None:
         deadline = time.time() + timeout
         while True:

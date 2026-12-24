@@ -36,8 +36,15 @@ core cases, plus a quiet evening or night for the idle cases.
 
 ## 2. How to ring a phone
 
-On the droplet, find the two phones' IDs (they start with `d-`) with `sudo balarm-admin list-devices`,
-then ring the Samsung from the Pixel (swap the IDs to ring the Pixel):
+**From the other phone:** open Balarm and press and hold **Ring <name>** for a second. A status
+screen follows the request: *Sent* → *got it* → *Ringing on …* → *Dismissed* or *Nobody dismissed
+it*. If nothing comes back for 5 seconds it says *Still waiting…*, and after 10 seconds *Not
+confirmed* (it keeps checking, in case the report is only late). The alarm rings for 60 seconds
+unless dismissed.
+
+**From the droplet**, when you want a shorter alarm or to see every detail: find the two phones'
+IDs (they start with `d-`) with `sudo balarm-admin list-devices`, then ring the Samsung from the
+Pixel (swap the IDs to ring the Pixel):
 
 ```sh
 sudo balarm-admin send --from <pixel-id> --to <samsung-id> --duration 20 --watch 40
@@ -47,7 +54,7 @@ It prints the request, then each change of status: `submitted` (sent to Google),
 phone got it), `playback_started` (the phone says it is ringing), then `dismissed` or `timed_out`.
 For each case, write down:
 - whether you **heard** it (the phone's own report is not enough);
-- roughly **how many seconds** after pressing Enter it started;
+- roughly **how many seconds** after pressing Ring (or Enter) it started;
 - the **last status**.
 
 Wait until one alarm has finished before sending the next: the server allows at most 3 alarms a
