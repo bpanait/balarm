@@ -1,8 +1,10 @@
 name: Signed app
 
 # Builds the app for the real phones: the production Firebase project, signed with the release
-# key (so updates install over the previous version). Run it by hand: Actions → Signed app →
-# Run workflow. The APK is attached to the run as an artifact.
+# key (so updates install over the previous version). Start it by pushing a version tag:
+#   git tag v0.1.0 && git push origin v0.1.0
+# or, once this file is on the default branch, from Actions → Signed app → Run workflow.
+# The APK is attached to the run as an artifact.
 #
 # Repository secrets it needs (Settings → Secrets and variables → Actions):
 #   FIREBASE_PROD_GOOGLE_SERVICES_JSON  google-services.json of the production Firebase project
@@ -12,6 +14,8 @@ name: Signed app
 #   BALARM_KEY_PASSWORD                 optional; defaults to the keystore password (PKCS12)
 
 on:
+  push:
+    tags: ["v*"]
   workflow_dispatch:
     inputs:
       version_name:
@@ -30,20 +34,24 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      # From the tag (v0.1.0 → 0.1.0) or the manual run's input.
+      REQUESTED_VERSION: ${{ inputs.version_name || github.ref_name }}
     steps:
       - uses: actions/checkout@v7
 
       - name: Check inputs and secrets
         env:
-          VERSION_NAME: ${{ inputs.version_name }}
           HAVE_GOOGLE_SERVICES: ${{ secrets.FIREBASE_PROD_GOOGLE_SERVICES_JSON != '' }}
           HAVE_KEYSTORE: ${{ secrets.BALARM_KEYSTORE_BASE64 != '' }}
           HAVE_PASSWORD: ${{ secrets.BALARM_KEYSTORE_PASSWORD != '' }}
           HAVE_ALIAS: ${{ secrets.BALARM_KEY_ALIAS != '' }}
         run: |
+          VERSION_NAME=${REQUESTED_VERSION#v}
           if ! printf '%s' "$VERSION_NAME" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
-            echo "::error::version_name must look like 1.2.3, got '$VERSION_NAME'"; exit 1
+            echo "::error::the version must look like 1.2.3 (tag v1.2.3), got '$VERSION_NAME'"; exit 1
           fi
+          echo "VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
           missing=""
           [ "$HAVE_GOOGLE_SERVICES" = true ] || missing="$missing FIREBASE_PROD_GOOGLE_SERVICES_JSON"
           [ "$HAVE_KEYSTORE" = true ] || missing="$missing BALARM_KEYSTORE_BASE64"
@@ -105,14 +113,12 @@ jobs:
           BALARM_KEYSTORE_PASSWORD: ${{ secrets.BALARM_KEYSTORE_PASSWORD }}
           BALARM_KEY_ALIAS: ${{ secrets.BALARM_KEY_ALIAS }}
           BALARM_KEY_PASSWORD: ${{ secrets.BALARM_KEY_PASSWORD || secrets.BALARM_KEYSTORE_PASSWORD }}
-          BALARM_VERSION_NAME: ${{ inputs.version_name }}
+          BALARM_VERSION_NAME: ${{ env.VERSION_NAME }}
           # Grows with every run, so each build installs over the one before.
           BALARM_VERSION_CODE: ${{ github.run_number }}
         run: ./gradlew --no-daemon :app:assembleRelease
 
       - name: Verify and name it
-        env:
-          VERSION_NAME: ${{ inputs.version_name }}
         run: |
           apk=android/app/build/outputs/apk/release/app-release.apk
           apksigner=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -n 1)apksigner
@@ -134,7 +140,7 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: balarm-${{ inputs.version_name }}
+          name: balarm-${{ env.VERSION_NAME }}
           path: |
             dist/*.apk
             dist/*.sha256

@@ -126,9 +126,16 @@ gh secret set BALARM_KEY_ALIAS -R bpanait/balarm --body balarm
 The `google-services.json` here is the **production** project's, not the test one. The build
 refuses the test project's, and a file made for another app.
 
-**Each release:** on GitHub, **Actions → Signed app → Run workflow**, with a version such as
-`0.1.0`. A few minutes later the run offers `balarm-0.1.0` to download (a zip holding the APK and
-its checksum). Its summary shows the signing certificate's fingerprint: it must be the same for
+**Each release:** push a version tag from your checkout of `m0` (each release needs a higher
+number):
+
+```sh
+git pull && git tag v0.1.0 && git push origin v0.1.0
+```
+
+That starts **Actions → Signed app**. A few minutes later the run offers `balarm-0.1.0` to
+download (a zip holding the APK and its checksum), also with
+`gh run download -R bpanait/balarm -n balarm-0.1.0`. Its summary shows the signing certificate's fingerprint: it must be the same for
 every release. Then copy the APK up and publish it:
 
 ```sh
