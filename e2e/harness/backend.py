@@ -12,7 +12,7 @@ from pathlib import Path
 import httpx
 
 from balarm_server import db, service
-from balarm_server.cli import enrollment_link
+from balarm_server.cli import enrollment_link, invitation_links
 from balarm_server.push import FcmV1Sender, PushMessage, PushResult
 from balarm_server.timeutil import Clock
 
@@ -148,6 +148,52 @@ class TestBackend:
                 seen = [e["type"] for e in view["events"]]
                 raise AssertionError(f"no {event_type!r} event within {timeout:.0f}s; status={view['status']} events={seen}")
             time.sleep(0.25)
+
+    # ---------------------------------------------------------------- pairing (acting as other phones)
+
+    def api(self, method: str, path: str, as_device: str | None = None, **kwargs) -> httpx.Response:
+        headers = self._h(as_device) if as_device else {}
+        return self.http.request(method, path, headers=headers, **kwargs)
+
+    def setup_invitation(self) -> str:
+        """Like `balarm-admin invite`: a link that sets up a phone without pairing it."""
+        inv = service.create_invitation(self.conn, self.clock, None, 3600)
+        return self.invite_link(inv["code"])
+
+    def invite(self, inviter: str) -> dict:
+        r = self.api("POST", "/invitations", as_device=inviter)
+        r.raise_for_status()
+        return r.json()
+
+    def invite_link(self, code: str) -> str:
+        return invitation_links(self.device_url, code)[0]
+
+    def enroll_virtual(self, code: str, name: str) -> str:
+        """Another phone sets itself up with an invitation code (no app; just the API)."""
+        r = self.api("POST", "/devices/enroll", json={"code": code, "display_name": name})
+        r.raise_for_status()
+        body = r.json()
+        self.creds[body["device_id"]] = body["credential"]
+        return body["device_id"]
+
+    def peers(self, device_id: str) -> list[dict]:
+        r = self.api("GET", "/devices/me", as_device=device_id)
+        r.raise_for_status()
+        return r.json()["peers"]
+
+    def device_named(self, name: str) -> str:
+        row = self.conn.execute(
+            "SELECT id FROM devices WHERE display_name = ? ORDER BY created_at DESC LIMIT 1", (name,)
+        ).fetchone()
+        if row is None:
+            raise AssertionError(f"no device named {name!r} on the server")
+        return row["id"]
+
+    def ring(self, sender: str, recipient: str, duration: int | None = None) -> httpx.Response:
+        body = {"recipient_id": recipient, "idempotency_key": "e2e-" + uuid.uuid4().hex}
+        if duration is not None:
+            body["duration_seconds"] = duration
+        return self.api("POST", "/alarms", as_device=sender, json=body)
 
     # ---------------------------------------------------------------- crafted pushes (expiry / duplicate tests)
 

@@ -99,6 +99,36 @@ class Phone:
         self.adb.tap_label("Enroll")
         self.wait_for_text("✓ Set up")
 
+    def screen_texts(self) -> list[str]:
+        return [n.text or n.desc for n in self.adb.ui_nodes() if n.text or n.desc]
+
+    def wait_for_gone(self, fragment: str, timeout: float = 15) -> None:
+        deadline = time.time() + timeout
+        while any(fragment in t for t in self.screen_texts()):
+            if time.time() >= deadline:
+                raise DeviceStateError(f"text containing {fragment!r} still shown; {self.adb.describe_screen()}")
+            time.sleep(0.5)
+
+    def open_link(self, uri: str) -> None:
+        self.adb.wake_and_unlock()
+        self.adb.open_uri(uri, MAIN_ACTIVITY)
+
+    def confirm(self, title_fragment: str, timeout: float = 20) -> None:
+        """Wait for a dialog whose text contains title_fragment and press its positive button."""
+        self.wait_for_text(title_fragment, timeout=timeout)
+        self.adb.tap_resource("android:id/button1")
+
+    def read_invite_link(self, timeout: float = 30) -> str:
+        """The link the invite screen shows under its QR code."""
+        deadline = time.time() + timeout
+        while True:
+            for text in self.screen_texts():
+                if text.startswith("balarm://pair?") or "/pair#" in text:
+                    return text
+            if time.time() >= deadline:
+                raise DeviceStateError(f"invite screen shows no link; {self.adb.describe_screen()}")
+            time.sleep(0.5)
+
     def start_local_test_alarm(self) -> None:
         self.adb.wake_and_unlock()
         self.launch()

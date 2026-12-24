@@ -307,6 +307,24 @@ class Adb:
             if not self.dismiss_foreign_dialogs():
                 time.sleep(0.5)
 
+    def tap_resource(self, resource_id: str, timeout: float = 10) -> None:
+        """Tap by view ID, e.g. android:id/button1 (a dialog's positive button), when the same
+        label may also appear behind the dialog."""
+        deadline = time.time() + timeout
+        while True:
+            nodes = self.ui_nodes()
+            node = next((n for n in nodes if n.resource_id == resource_id and n.bounds[2] > n.bounds[0]), None)
+            if node:
+                self.tap(*node.center)
+                return
+            if time.time() >= deadline:
+                raise DeviceStateError(f"no on-screen element with id {resource_id!r}; {self.describe_screen(nodes)}")
+            time.sleep(0.5)
+
+    def type_text(self, text: str) -> None:
+        """Type into the focused field. `input text` needs spaces as %s."""
+        self.shell("input text " + shlex.quote(text.replace(" ", "%s")))
+
     def dismiss_foreign_dialogs(self, own_package: str = PACKAGE) -> list[str]:
         """Close ANR/crash dialogs of other apps. One for our own app is a failure, never dismissed."""
         dismissed = []
