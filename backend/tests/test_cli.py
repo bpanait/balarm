@@ -57,3 +57,34 @@ def test_backup_refuses_to_keep_nothing(tmp_path):
         pass
     else:
         raise AssertionError("keep=0 accepted")
+
+
+def test_invite_prints_one_time_setup_link(monkeypatch, tmp_path, capsys):
+    code, out = run(monkeypatch, tmp_path, capsys, "invite", "--server", "https://balarm.example.com/", "--hours", "2")
+    assert code == 0
+    page_link = next(line for line in out.splitlines() if line.startswith("https://"))
+    app_link = next(line for line in out.splitlines() if line.startswith("balarm://pair?"))
+    page = urlsplit(page_link)
+    assert (page.netloc, page.path, page.query) == ("balarm.example.com", "/pair", "")
+    assert page.fragment == urlsplit(app_link).query
+    fields = parse_qs(page.fragment)
+    assert fields["server"] == ["https://balarm.example.com"] and set(fields) == {"server", "code"}
+
+    # The link sets up a phone that is paired with nobody, and works once.
+    from fastapi.testclient import TestClient
+
+    from balarm_server.app import create_app
+    from balarm_server.config import Settings
+
+    client = TestClient(create_app(Settings(db_path=str(tmp_path / "live.db"), push_backend="fake")))
+    body = {"code": fields["code"][0], "display_name": "Alex's Pixel"}
+    r = client.post("/devices/enroll", json=body)
+    assert r.status_code == 201 and r.json()["peers"] == []
+    assert client.post("/devices/enroll", json=body).status_code == 404
+
+
+def test_invite_refuses_long_lifetimes(monkeypatch, tmp_path, capsys):
+    import pytest
+
+    with pytest.raises(SystemExit):
+        run(monkeypatch, tmp_path, capsys, "invite", "--server", "https://balarm.example.com", "--hours", "100")

@@ -18,6 +18,8 @@ core cases, plus a quiet evening or night for the idle cases.
 
    | Line | Healthy looks like | Fix with |
    |---|---|---|
+   | Set up | the phone's name and your server | open a setup link or an invitation ([deploy.md](deploy.md), step 5) |
+   | Paired | "Can be rung by" the other phone | **Invite someone** on one phone, open it on the other |
    | Notifications | Allowed | **Allow notifications** |
    | Alarms & reminders | Granted | **Alarms & reminders access** |
    | Battery | Unrestricted | **Battery settings** → choose *Unrestricted* |
@@ -34,10 +36,11 @@ core cases, plus a quiet evening or night for the idle cases.
 
 ## 2. How to ring a phone
 
-On the droplet, ring the Samsung from the Pixel's account (swap the names to ring the Pixel):
+On the droplet, find the two phones' IDs (they start with `d-`) with `sudo balarm-admin list-devices`,
+then ring the Samsung from the Pixel (swap the IDs to ring the Pixel):
 
 ```sh
-sudo balarm-admin send --from alex-pixel --to sam-galaxy --duration 20 --watch 40
+sudo balarm-admin send --from <pixel-id> --to <samsung-id> --duration 20 --watch 40
 ```
 
 It prints the request, then each change of status: `submitted` (sent to Google), `received` (the

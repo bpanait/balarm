@@ -19,7 +19,7 @@ GitHub Actions. No sender UI or pairing flow yet (M1). Devices are provisioned w
 | `tools/make_alarm_wav.py` | Generates the alarm sound (the harness recognizes its sweeps and tones). |
 | `scripts/install-android-sdk.sh` | Installs the SDK packages used locally and in CI. |
 | `scripts/start-emulator.sh` | Creates the E2E AVD and boots it headless with bounded waits (CI). |
-| `deploy/` | Server install on a shared VPS: check, install, update, uninstall; systemd units with resource caps; Caddy or nginx site; download and enrollment pages. |
+| `deploy/` | Server install on a shared VPS: check, install, update, uninstall; systemd units with resource caps; Caddy or nginx site; download, invitation and enrollment pages. |
 | `docs/deploy.md` | Step-by-step guide to running the server on the droplet. |
 | `docs/phone-checklist.md` | Manual checks on the real Pixel and Samsung (M0 exit gate). |
 
@@ -70,12 +70,17 @@ Use a dedicated test project; never point CI at the phones you use day to day.
    or with the GitHub CLI: `gh secret set FIREBASE_SERVICE_ACCOUNT_JSON < key.json`.
 5. Delete the downloaded key file. Neither file is ever committed (`.gitignore` blocks both).
 
-## Running it for real (M0)
+## Running it for real
 
 [docs/deploy.md](docs/deploy.md) installs the server on a droplet that already runs other apps,
-without disturbing them, and covers creating the two phones' accounts with `balarm-admin`. Each
-`create-device` prints a one-time link containing the device credential, both as `balarm://enroll?…`
-and as an `https://…/enroll#…` page link that messaging apps make tappable; the secret stays in the
-part after `#`, which browsers never send to the server. The app's readiness screen lists what still
-needs fixing (notifications, Alarms & reminders access, Do Not Disturb, battery restrictions).
-Then work through [docs/phone-checklist.md](docs/phone-checklist.md) on both phones.
+without disturbing them. Phones are set up with one-time invitations: `balarm-admin invite` prints a
+setup link for the first phone, and that phone's **Invite someone** shows a QR code and a share link
+for the second (each works once, for 10 minutes). Opening one sets the phone up and pairs it with the
+inviter in one step. Links come both as `balarm://pair?…` and as an `https://…/pair#…` page link
+that messaging apps and camera QR scanners can open; the code stays in the part after `#`, which
+browsers never send to the server. Either person can unpair at any time. The app's readiness screen
+lists what still needs fixing (notifications, Alarms & reminders access, Do Not Disturb, battery
+restrictions). Then work through [docs/phone-checklist.md](docs/phone-checklist.md) on both phones.
+
+`balarm-admin create-device` (a link that carries the device's long-lived credential) still exists
+for the E2E suite and for troubleshooting.

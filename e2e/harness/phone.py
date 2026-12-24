@@ -97,7 +97,7 @@ class Phone:
         self.adb.wake_and_unlock()
         self.adb.open_uri(link, MAIN_ACTIVITY)
         self.adb.tap_label("Enroll")
-        self.wait_for_text("✓ Enrolled")
+        self.wait_for_text("✓ Set up")
 
     def start_local_test_alarm(self) -> None:
         self.adb.wake_and_unlock()

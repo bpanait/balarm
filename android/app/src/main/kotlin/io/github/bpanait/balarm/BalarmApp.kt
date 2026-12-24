@@ -7,6 +7,7 @@ import io.github.bpanait.balarm.alarm.AlarmNotifications
 import io.github.bpanait.balarm.data.AlarmSessionStore
 import io.github.bpanait.balarm.data.LocalConfig
 import io.github.bpanait.balarm.net.EventOutbox
+import io.github.bpanait.balarm.net.Pairing
 import io.github.bpanait.balarm.net.Registration
 
 class BalarmApp : Application() {
@@ -26,6 +27,7 @@ class BalarmApp : Application() {
         if (LocalConfig(this).enrollment() != null) {
             Registration.requestPushRegistration(this)
             EventOutbox.flushAsync(this)
+            Pairing.scheduleSync(this)
         }
     }
 }

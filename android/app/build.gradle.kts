@@ -63,6 +63,8 @@ dependencies {
     implementation("com.google.firebase:firebase-installations")
     implementation("androidx.core:core-ktx:1.19.1")
     implementation("androidx.work:work-runtime:2.12.0")
+    // QR codes for pairing invitations (encoder only; scanning is left to the camera app).
+    implementation("com.google.zxing:core:3.6.0")
 
     testImplementation("junit:junit:4.13.2")
 }

@@ -13,12 +13,11 @@ data class EnrollmentLink(
 
 /**
  * Parses balarm://enroll?server=...&device=...&secret=...&peers=a,b (from `balarm-admin create-device`).
- * M0 provisioning only; M1 replaces it with one-time pairing invitations.
+ * Admin provisioning (M0 and the E2E suite). People use one-time invitations instead ([InviteLinks]),
+ * which carry no long-lived secret.
  */
 object EnrollmentLinkParser {
     private val ID = Regex("^[a-z0-9][a-z0-9-]{1,62}$")
-    /** Plain HTTP is only accepted for local test backends; the network security config enforces the same. */
-    private val LOCAL_TEST_HOSTS = setOf("10.0.2.2", "127.0.0.1", "localhost")
 
     fun parse(link: String): EnrollmentLink? {
         val uri = try {
@@ -32,15 +31,7 @@ object EnrollmentLinkParser {
             if (i <= 0) null else decode(part.substring(0, i)) to decode(part.substring(i + 1))
         }.toMap()
 
-        val server = params["server"]?.trimEnd('/') ?: return null
-        val serverUri = try {
-            URI(server)
-        } catch (e: Exception) {
-            return null
-        }
-        val secure = serverUri.scheme == "https"
-        val localTest = serverUri.scheme == "http" && serverUri.host in LOCAL_TEST_HOSTS
-        if (!(secure || localTest) || serverUri.host.isNullOrEmpty()) return null
+        val server = ServerUrl.normalize(params["server"]) ?: return null
 
         val device = params["device"]?.takeIf { ID.matches(it) } ?: return null
         val secret = params["secret"]?.takeIf { it.length >= 20 && !it.contains('.') } ?: return null

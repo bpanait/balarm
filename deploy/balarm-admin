@@ -1,13 +1,13 @@
 #!/bin/sh
 # balarm-admin on the server: runs the admin tool as the service's user with the service's
 # settings, so files it creates belong to Balarm. Installed as /usr/local/bin/balarm-admin.
+#   sudo balarm-admin invite            # one-time link that sets up the first phone
 #   sudo balarm-admin list-devices
-#   sudo balarm-admin create-device alice-pixel "Alice's Pixel" --peer bob-galaxy
-# create-device and rotate-credential use this server's address unless --server is given.
+# invite, create-device and rotate-credential use this server's address unless --server is given.
 set -eu
 [ "$(id -u)" -eq 0 ] || exec sudo "$0" "$@"
 
-if [ "${1:-}" = create-device ] || [ "${1:-}" = rotate-credential ]; then
+if [ "${1:-}" = invite ] || [ "${1:-}" = create-device ] || [ "${1:-}" = rotate-credential ]; then
   case " $* " in
     *" --server "* | *" --server="*) ;;
     *) url=$(sed -n 's/^BALARM_PUBLIC_URL=//p' /etc/balarm/balarm.env); set -- "$@" --server "$url" ;;

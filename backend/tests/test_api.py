@@ -19,9 +19,9 @@ def test_missing_or_bad_credentials_are_rejected(paired):
     bad = {"Authorization": "Bearer alice.not-the-secret"}
     assert paired.client.get("/devices/me", headers=bad).status_code == 401
     assert paired.client.get("/devices/me", headers={"Authorization": "Basic abc"}).status_code == 401
-    assert paired.client.get("/devices/me", headers=paired.h("alice")).json()["peers"] == [
-        {"id": "bob", "display_name": "Bob"}
-    ]
+    peers = paired.client.get("/devices/me", headers=paired.h("alice")).json()["peers"]
+    assert [(p["id"], p["display_name"]) for p in peers] == [("bob", "Bob")]
+    assert peers[0]["pairing_id"].startswith("pr-")
 
 
 def test_revoked_device_cannot_authenticate_or_be_rung(paired):

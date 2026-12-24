@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
+import secrets
 import sqlite3
+import unicodedata
 import uuid
 from datetime import timedelta
 from typing import Any
@@ -29,6 +32,9 @@ STATUS_RANK = {
     **{t: 4 for t in TERMINAL},
 }
 ACTIVE_GRACE_SECONDS = 15
+# A phone can be paired with a few people; Balarm is not a broadcast service.
+MAX_PEERS = 8
+DISPLAY_NAME_MAX = 40
 # Do not (re)send when less than this much validity remains; the phone would likely discard it.
 MIN_USEFUL_REMAINING_SECONDS = 3
 
@@ -83,6 +89,15 @@ def revoke_device(conn: sqlite3.Connection, clock: Clock, device_id: str) -> Non
             "UPDATE pairings SET status = 'revoked', revoked_at = ? WHERE status = 'active' AND (device_a = ? OR device_b = ?)",
             (iso(clock.now()), device_id, device_id),
         )
+        conn.execute("UPDATE invitations SET status = 'cancelled' WHERE inviter_id = ? AND status = 'open'", (device_id,))
+
+
+def clean_display_name(raw: str) -> str:
+    """1-40 visible characters; whitespace runs collapse to one space; no control characters."""
+    name = " ".join(unicodedata.normalize("NFC", raw or "").split())
+    if not name or len(name) > DISPLAY_NAME_MAX or any(unicodedata.category(c).startswith("C") for c in name):
+        raise ServiceError(422, "invalid_display_name", f"name must be 1-{DISPLAY_NAME_MAX} characters")
+    return name
 
 
 def _ordered(a: str, b: str) -> tuple[str, str]:
@@ -125,13 +140,221 @@ def is_paired(conn: sqlite3.Connection, a: str, b: str) -> bool:
 
 def peers_of(conn: sqlite3.Connection, device_id: str) -> list[dict]:
     rows = conn.execute(
-        """SELECT d.id, d.display_name FROM pairings p
+        """SELECT d.id, d.display_name, p.id AS pairing_id, p.created_at FROM pairings p
            JOIN devices d ON d.id = CASE WHEN p.device_a = ? THEN p.device_b ELSE p.device_a END
            WHERE p.status = 'active' AND (p.device_a = ? OR p.device_b = ?) AND d.revoked_at IS NULL
-           ORDER BY d.id""",
+           ORDER BY p.created_at, d.id""",
         (device_id, device_id, device_id),
     ).fetchall()
-    return [{"id": r["id"], "display_name": r["display_name"]} for r in rows]
+    return [
+        {"id": r["id"], "display_name": r["display_name"], "pairing_id": r["pairing_id"], "since": r["created_at"]}
+        for r in rows
+    ]
+
+
+def _device_name(conn: sqlite3.Connection, device_id: str) -> str:
+    row = conn.execute("SELECT display_name FROM devices WHERE id = ?", (device_id,)).fetchone()
+    return row["display_name"] if row else device_id
+
+
+def notify_sync(conn: sqlite3.Connection, push: PushSender, device_id: str, reason: str) -> bool:
+    """Tell a phone to fetch its pairings again (normal priority; it also syncs when opened).
+    Best effort: a failure here must not undo the change that caused it."""
+    row = conn.execute(
+        "SELECT fcm_fid, fcm_token FROM devices WHERE id = ? AND revoked_at IS NULL", (device_id,)
+    ).fetchone()
+    if row is None or not (row["fcm_fid"] or row["fcm_token"]):
+        return False
+    kind, address = ("fid", row["fcm_fid"]) if row["fcm_fid"] else ("token", row["fcm_token"])
+    data = {"type": "sync", "schema_version": "1", "reason": reason}
+    try:
+        result = push.send(PushMessage(kind, address, data, ttl_seconds=3600, priority="normal"))
+    except Exception:  # noqa: BLE001 - never fail the request over a courtesy push
+        log.exception("sync push to %s failed", device_id)
+        return False
+    if not result.ok:
+        log.warning("sync push to %s failed: %s", device_id, result.error_code)
+    return result.ok
+
+
+# ---------------------------------------------------------------- invitations
+#
+# A phone creates a one-time invitation and shows it as a link or QR code. Whoever opens it
+# confirms in their app; a phone that is not set up yet enrolls in the same step. An
+# invitation without an inviter comes from the admin CLI and only sets up a phone.
+
+INVALID_INVITATION = ("invalid_invitation", "this invitation is not valid: it was already used, has expired or was cancelled")
+
+
+def _code_hash(code: str) -> str:
+    return hashlib.sha256(code.encode("utf-8")).hexdigest()
+
+
+def _active_peer_count(conn: sqlite3.Connection, device_id: str) -> int:
+    return conn.execute(
+        "SELECT COUNT(*) FROM pairings WHERE status = 'active' AND (device_a = ? OR device_b = ?)", (device_id, device_id)
+    ).fetchone()[0]
+
+
+def create_invitation(
+    conn: sqlite3.Connection, clock: Clock, inviter_id: str | None, ttl_seconds: int
+) -> dict:
+    """Returns {id, code, expires_at}. The code is shown once and only its hash is kept.
+    A phone has at most one open invitation: making a new one cancels the previous one."""
+    if inviter_id is not None and _active_peer_count(conn, inviter_id) >= MAX_PEERS:
+        raise ServiceError(409, "too_many_peers", f"a phone can be paired with at most {MAX_PEERS} others")
+    code = secrets.token_urlsafe(18)
+    invitation_id = "inv-" + uuid.uuid4().hex[:16]
+    now = clock.now()
+    expires = now + timedelta(seconds=ttl_seconds)
+    with transaction(conn, immediate=True):
+        if inviter_id is not None:
+            conn.execute("UPDATE invitations SET status = 'cancelled' WHERE inviter_id = ? AND status = 'open'", (inviter_id,))
+        conn.execute(
+            """INSERT INTO invitations (id, code_hash, inviter_id, status, created_at, expires_at)
+               VALUES (?, ?, ?, 'open', ?, ?)""",
+            (invitation_id, _code_hash(code), inviter_id, iso(now), iso(expires)),
+        )
+    return {"id": invitation_id, "code": code, "expires_at": iso(expires)}
+
+
+def _open_invitation(conn: sqlite3.Connection, clock: Clock, code: str) -> sqlite3.Row:
+    """The usable invitation for this code, or one 404 for unknown, used, cancelled and expired
+    codes alike (and for invitations from a phone that has since been removed)."""
+    row = conn.execute(
+        """SELECT i.*, d.display_name AS inviter_name, d.revoked_at AS inviter_revoked_at
+           FROM invitations i LEFT JOIN devices d ON d.id = i.inviter_id WHERE i.code_hash = ?""",
+        (_code_hash(code),),
+    ).fetchone()
+    if (
+        row is None
+        or row["status"] != "open"
+        or clock.now() >= parse_iso(row["expires_at"])
+        or (row["inviter_id"] is not None and row["inviter_revoked_at"] is not None)
+    ):
+        raise ServiceError(404, *INVALID_INVITATION)
+    return row
+
+
+def preview_invitation(conn: sqlite3.Connection, clock: Clock, code: str) -> dict:
+    """What the person opening an invitation is asked to confirm. Changes nothing."""
+    row = _open_invitation(conn, clock, code)
+    return {
+        "kind": "pair" if row["inviter_id"] else "setup",
+        "inviter_name": row["inviter_name"],
+        "expires_at": row["expires_at"],
+    }
+
+
+def _consume(conn: sqlite3.Connection, clock: Clock, invitation_id: str, device_id: str, pairing_id: str | None) -> None:
+    cur = conn.execute(
+        """UPDATE invitations SET status = 'accepted', accepted_by = ?, accepted_at = ?, pairing_id = ?
+           WHERE id = ? AND status = 'open'""",
+        (device_id, iso(clock.now()), pairing_id, invitation_id),
+    )
+    if cur.rowcount != 1:  # lost a race with another use of the same code
+        raise ServiceError(404, *INVALID_INVITATION)
+
+
+def _pair_in_tx(conn: sqlite3.Connection, clock: Clock, a: str, b: str) -> str:
+    """Active pairing between a and b inside the caller's transaction; reuses an existing one."""
+    da, db = _ordered(a, b)
+    row = conn.execute(
+        "SELECT id FROM pairings WHERE status = 'active' AND device_a = ? AND device_b = ?", (da, db)
+    ).fetchone()
+    if row:
+        return row["id"]
+    for device in (a, b):
+        if _active_peer_count(conn, device) >= MAX_PEERS:
+            raise ServiceError(409, "too_many_peers", f"a phone can be paired with at most {MAX_PEERS} others")
+    pairing_id = "pr-" + uuid.uuid4().hex[:12]
+    conn.execute(
+        "INSERT INTO pairings (id, device_a, device_b, status, created_at) VALUES (?, ?, ?, 'active', ?)",
+        (pairing_id, da, db, iso(clock.now())),
+    )
+    return pairing_id
+
+
+def enroll_with_invitation(
+    conn: sqlite3.Connection, clock: Clock, push: PushSender, code: str, display_name: str
+) -> dict:
+    """Set up a new phone with an invitation: creates its device and credential, and pairs it
+    with the inviter if there is one. The credential is in this response only."""
+    name = clean_display_name(display_name)
+    secret = auth.new_secret()
+    with transaction(conn, immediate=True):
+        inv = _open_invitation(conn, clock, code)
+        device_id = "d-" + secrets.token_hex(5)
+        conn.execute(
+            "INSERT INTO devices (id, display_name, credential_hash, created_at) VALUES (?, ?, ?, ?)",
+            (device_id, name, auth.hash_secret(secret), iso(clock.now())),
+        )
+        pairing_id = _pair_in_tx(conn, clock, inv["inviter_id"], device_id) if inv["inviter_id"] else None
+        _consume(conn, clock, inv["id"], device_id, pairing_id)
+    log.info("device %s enrolled with invitation %s", device_id, inv["id"])
+    if inv["inviter_id"]:
+        notify_sync(conn, push, inv["inviter_id"], "paired")
+    return {
+        "device_id": device_id,
+        "display_name": name,
+        "credential": auth.make_credential(device_id, secret),
+        "peers": peers_of(conn, device_id),
+    }
+
+
+def accept_invitation(conn: sqlite3.Connection, clock: Clock, push: PushSender, device_id: str, code: str) -> dict:
+    """An already set-up phone accepts a pairing invitation."""
+    with transaction(conn, immediate=True):
+        inv = _open_invitation(conn, clock, code)
+        if inv["inviter_id"] is None:
+            raise ServiceError(409, "setup_invitation", "this link sets up a new phone; it does not pair")
+        if inv["inviter_id"] == device_id:
+            raise ServiceError(422, "self_pairing", "this is your own invitation; open it on the other phone")
+        pairing_id = _pair_in_tx(conn, clock, inv["inviter_id"], device_id)
+        _consume(conn, clock, inv["id"], device_id, pairing_id)
+    log.info("device %s accepted invitation %s (pairing %s)", device_id, inv["id"], pairing_id)
+    notify_sync(conn, push, inv["inviter_id"], "paired")
+    return {
+        "pairing_id": pairing_id,
+        "peer": {"id": inv["inviter_id"], "display_name": inv["inviter_name"]},
+        "peers": peers_of(conn, device_id),
+    }
+
+
+def invitation_status(conn: sqlite3.Connection, clock: Clock, device_id: str, invitation_id: str) -> dict:
+    """For the inviting phone while it shows the code: has anyone accepted yet?"""
+    row = conn.execute(
+        """SELECT i.*, d.display_name AS accepted_name FROM invitations i
+           LEFT JOIN devices d ON d.id = i.accepted_by WHERE i.id = ? AND i.inviter_id = ?""",
+        (invitation_id, device_id),
+    ).fetchone()
+    if row is None:
+        raise ServiceError(404, "unknown_invitation", "no such invitation for this device")
+    status = row["status"]
+    if status == "open" and clock.now() >= parse_iso(row["expires_at"]):
+        status = "expired"
+    accepted_by = {"id": row["accepted_by"], "display_name": row["accepted_name"]} if row["accepted_by"] else None
+    return {"id": row["id"], "status": status, "expires_at": row["expires_at"], "accepted_by": accepted_by}
+
+
+def revoke_pairing(conn: sqlite3.Connection, clock: Clock, push: PushSender, device_id: str, pairing_id: str) -> dict:
+    """Either member ends a pairing. Takes effect at once for new alarms; repeating it is harmless."""
+    with transaction(conn, immediate=True):
+        row = conn.execute(
+            "SELECT * FROM pairings WHERE id = ? AND (device_a = ? OR device_b = ?)", (pairing_id, device_id, device_id)
+        ).fetchone()
+        if row is None:
+            raise ServiceError(404, "unknown_pairing", "no such pairing for this device")
+        changed = row["status"] == "active"
+        if changed:
+            conn.execute(
+                "UPDATE pairings SET status = 'revoked', revoked_at = ? WHERE id = ?", (iso(clock.now()), pairing_id)
+            )
+    other = row["device_b"] if row["device_a"] == device_id else row["device_a"]
+    if changed:
+        log.info("pairing %s revoked by %s", pairing_id, device_id)
+        notify_sync(conn, push, other, "unpaired")
+    return {"id": pairing_id, "status": "revoked", "peer_id": other}
 
 
 def update_registration(
@@ -368,4 +591,8 @@ def purge(conn: sqlite3.Connection, clock: Clock, retention_days: int) -> int:
     with transaction(conn, immediate=True):
         conn.execute("DELETE FROM alarm_events WHERE alarm_id IN (SELECT id FROM alarms WHERE created_at < ?)", (cutoff,))
         cur = conn.execute("DELETE FROM alarms WHERE created_at < ?", (cutoff,))
+        # Invitations are only useful until they expire; keep a day for troubleshooting.
+        conn.execute(
+            "DELETE FROM invitations WHERE expires_at < ?", (iso(clock.now() - timedelta(days=1)),)
+        )
     return cur.rowcount

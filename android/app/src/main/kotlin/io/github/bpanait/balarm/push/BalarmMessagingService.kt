@@ -11,6 +11,7 @@ import io.github.bpanait.balarm.core.Validation
 import io.github.bpanait.balarm.data.AlarmSessionStore
 import io.github.bpanait.balarm.data.LocalConfig
 import io.github.bpanait.balarm.net.EventOutbox
+import io.github.bpanait.balarm.net.Pairing
 import io.github.bpanait.balarm.net.Registration
 import java.time.Instant
 
@@ -33,6 +34,13 @@ class BalarmMessagingService : FirebaseMessagingService() {
         val priority = priorityName(message.priority)
         val originalPriority = priorityName(message.originalPriority)
         Log.i(TAG, "BALARM_PUSH id=${message.messageId} priority=$priority original=$originalPriority")
+
+        if (message.data["type"] == "sync") {
+            // A pairing changed on the server (someone accepted an invitation or unpaired).
+            Log.i(TAG, "BALARM_SYNC_PUSH reason=${message.data["reason"] ?: "-"}")
+            Pairing.scheduleSync(this)
+            return
+        }
 
         val policy = LocalConfig(this).policy()
         if (policy == null) {

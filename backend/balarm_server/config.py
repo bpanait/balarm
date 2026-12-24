@@ -29,6 +29,8 @@ class Settings:
     fcm_timeout_seconds: float = 10.0
     fcm_max_attempts: int = 3
     retention_days: int = 30
+    # How long a phone's pairing invitation (link / QR code) can be used.
+    invite_ttl_seconds: int = 600
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -48,4 +50,5 @@ class Settings:
             rate_limit_per_minute=_int("BALARM_RATE_LIMIT_PER_MINUTE", d.rate_limit_per_minute),
             fcm_max_attempts=_int("BALARM_FCM_MAX_ATTEMPTS", d.fcm_max_attempts),
             retention_days=_int("BALARM_RETENTION_DAYS", d.retention_days),
+            invite_ttl_seconds=_int("BALARM_INVITE_TTL_SECONDS", d.invite_ttl_seconds),
         )

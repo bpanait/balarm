@@ -34,8 +34,14 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="balarm" android:host="enroll" />
+                <data android:scheme="balarm" android:host="pair" />
             </intent-filter>
         </activity>
+
+        <activity
+            android:name=".ui.InviteActivity"
+            android:exported="false"
+            android:label="Invite someone" />
 
         <!-- Opt in to addressing this phone by its Firebase Installation ID
              (FirebaseMessaging.register / onRegistered); without it register() fails with

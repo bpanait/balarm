@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<title>Balarm invitation</title>
+<link rel="stylesheet" href="/site.css">
+</head>
+<body>
+<main>
+  <h1>Balarm invitation</h1>
+
+  <section id="ready" hidden>
+    <p>Open this invitation in the Balarm app. The app shows who it is from and asks you to
+      confirm before anything changes.</p>
+    <a class="button" id="open" href="#">Open in Balarm</a>
+    <p class="small">Nothing happens? Install the app first from the <a href="/">download page</a>,
+      then open the invitation again. If it opened inside a messaging app, choose
+      <em>Open in Chrome</em> from its menu.</p>
+    <p class="small">An invitation works once, for a limited time. If it no longer works, ask
+      for a new one.</p>
+  </section>
+
+  <section id="broken" hidden>
+    <p>This invitation link is incomplete. Copy the whole link from the message you were sent,
+      including everything after <code>#</code>, or scan the code again.</p>
+  </section>
+</main>
+<script src="/pair.js"></script>
+</body>
+</html>

@@ -3,7 +3,7 @@
 @DOMAIN@ {
 	encode gzip
 
-	@api path /health /devices/* /alarms /alarms/*
+	@api path /health /devices/* /alarms /alarms/* /invitations /invitations/* /pairings/*
 	handle @api {
 		request_body {
 			max_size 64KB
@@ -11,7 +11,7 @@
 		reverse_proxy 127.0.0.1:@PORT@
 	}
 
-	# Download page, enrollment page and the app file.
+	# Download page, invitation and enrollment pages, and the app file.
 	handle {
 		root * /srv/balarm/www
 		try_files {path} {path}.html

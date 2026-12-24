@@ -30,6 +30,19 @@ class EventIn(BaseModel):
     detail: str | None = Field(default=None, max_length=500)
 
 
+# Invitation codes are secrets.token_urlsafe(18): 24 URL-safe characters.
+InviteCode = Annotated[str, Field(min_length=16, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")]
+
+
+class CodeIn(BaseModel):
+    code: InviteCode
+
+
+class EnrollIn(BaseModel):
+    code: InviteCode
+    display_name: str = Field(min_length=1, max_length=100)
+
+
 class RegistrationIn(BaseModel):
     fid: str | None = Field(default=None, max_length=512)
     token: str | None = Field(default=None, max_length=4096)
@@ -82,6 +95,32 @@ def create_app(settings: Settings | None = None, push: PushSender | None = None,
     @app.get("/devices/me")
     def whoami(me: Me, conn: Conn) -> dict:
         return {"id": me.id, "display_name": me.display_name, "peers": service.peers_of(conn, me.id)}
+
+    @app.post("/devices/enroll", status_code=201)
+    def enroll(body: EnrollIn, conn: Conn) -> dict:
+        """Set up a phone with a one-time invitation. No credential needed: the code is the proof."""
+        return service.enroll_with_invitation(conn, clock, app.state.push, body.code, body.display_name)
+
+    @app.post("/invitations", status_code=201)
+    def create_invitation(me: Me, conn: Conn) -> dict:
+        inv = service.create_invitation(conn, clock, me.id, settings.invite_ttl_seconds)
+        return {**inv, "ttl_seconds": settings.invite_ttl_seconds}
+
+    @app.post("/invitations/preview")
+    def preview_invitation(body: CodeIn, conn: Conn) -> dict:
+        return service.preview_invitation(conn, clock, body.code)
+
+    @app.post("/invitations/accept")
+    def accept_invitation(body: CodeIn, me: Me, conn: Conn) -> dict:
+        return service.accept_invitation(conn, clock, app.state.push, me.id, body.code)
+
+    @app.get("/invitations/{invitation_id}")
+    def get_invitation(invitation_id: str, me: Me, conn: Conn) -> dict:
+        return service.invitation_status(conn, clock, me.id, invitation_id)
+
+    @app.delete("/pairings/{pairing_id}")
+    def delete_pairing(pairing_id: str, me: Me, conn: Conn) -> dict:
+        return service.revoke_pairing(conn, clock, app.state.push, me.id, pairing_id)
 
     @app.put("/devices/me/registration")
     def put_registration(body: RegistrationIn, me: Me, conn: Conn) -> dict:

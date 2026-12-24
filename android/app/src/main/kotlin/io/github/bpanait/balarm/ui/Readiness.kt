@@ -27,10 +27,20 @@ object Readiness {
         val audio = context.getSystemService(AudioManager::class.java)
         val checks = mutableListOf<Check>()
 
-        checks += if (enrollment != null) {
-            Check("Enrolled", Level.OK, "${enrollment.deviceId} on ${enrollment.serverUrl}; may be rung by ${enrollment.peers.joinToString().ifEmpty { "nobody" }}")
-        } else {
-            Check("Enrolled", Level.FAIL, "Open the enrollment link from balarm-admin on this phone")
+        checks += when {
+            enrollment == null -> Check("Set up", Level.FAIL, "Open a setup link or an invitation on this phone")
+            config.syncError == "removed" ->
+                Check("Set up", Level.FAIL, "The server no longer accepts this phone; set it up again with a new link")
+            else -> Check("Set up", Level.OK, "${config.displayName} on ${enrollment.serverUrl.removePrefix("https://")}")
+        }
+        if (enrollment != null) {
+            val peers = config.peers()
+            val accepted = config.policy()?.authorizedSenders.orEmpty()
+            checks += if (accepted.isEmpty()) {
+                Check("Paired", Level.WARN, "Nobody can ring this phone yet; invite someone below")
+            } else {
+                Check("Paired", Level.OK, "Can be rung by " + peers.filter { it.id in accepted }.joinToString { it.name })
+            }
         }
 
         checks += if (Registration.firebaseAvailable(context)) {

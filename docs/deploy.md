@@ -83,24 +83,7 @@ sudo systemctl start balarm
 Check it: open `https://balarm.yourdomain.com/health` in a browser. It should show
 `{"status":"ok",...}`. The first time, the certificate can take a minute.
 
-## Step 4: create the two phones' accounts
-
-Pick a short name for each phone: lowercase letters, digits and dashes, for example `alex-pixel`
-and `sam-galaxy`. Each phone's link names the phone allowed to ring it, and `pair` lets the two
-ring each other:
-
-```sh
-sudo balarm-admin create-device alex-pixel "Alex's Pixel" --peer sam-galaxy
-sudo balarm-admin create-device sam-galaxy "Sam's Galaxy" --peer alex-pixel
-sudo balarm-admin pair alex-pixel sam-galaxy
-```
-
-Each `create-device` prints two links. Send the `https://…/enroll#…` one to that phone, by any
-messaging app, and tap it there. Treat these links like passwords. If one goes astray:
-`sudo balarm-admin rotate-credential alex-pixel --peer sam-galaxy`, which gives a new link and stops
-the old one working.
-
-## Step 5: put the app on the download page
+## Step 4: put the app on the download page
 
 The phones need the app built with your real Firebase project and signed with your own key, so
 updates install over it. That build is a separate step (a GitHub job; not set up yet). Once you
@@ -111,13 +94,36 @@ sudo /opt/balarm-src/deploy/publish-apk.sh balarm-0.1.0.apk
 ```
 
 The download page at `https://balarm.yourdomain.com/` then offers it, with its SHA-256 checksum.
+Install it on both phones.
 
+## Step 5: set up the phones
+
+Only the first phone needs the droplet. Make a one-time setup link:
+
+```sh
+sudo balarm-admin invite
+```
+
+Send the `https://…/pair#…` link it prints to the first phone (any messaging app) and open it
+there. Balarm asks for a name for the phone, such as "Alex's phone", and sets it up. The link
+works once, for 24 hours (`--hours 2` for less).
+
+Then, on that phone, open Balarm and tap **Invite someone**. The second phone either scans the QR
+code with its camera, or opens the link sent with **Share link**. Its owner names their phone and
+taps **Set up**. Each phone can now ring the other. An invitation from the app works once, for 10
+minutes.
+
+Either person can tap **Unpair** next to the other's name at any time. Their phone stops accepting
+alarms from the other at once, even offline, and the server stops sending them as soon as it hears.
+
+## Everyday use
 ## Everyday use
 
 | To… | Run on the droplet |
 |---|---|
-| Ring a phone (until the app's Ring button exists) | `sudo balarm-admin send --from alex-pixel --to sam-galaxy --watch 90` |
-| See the phones and whether they're registered | `sudo balarm-admin list-devices` |
+| See the phones (their IDs, names, and whether they're registered) | `sudo balarm-admin list-devices` |
+| Ring a phone (until the app's Ring button exists) | `sudo balarm-admin send --from <id> --to <id> --watch 90`, with IDs from `list-devices` |
+| Set up a phone again (lost, reset, reinstalled) | `sudo balarm-admin invite`, or an invitation from the other phone's app |
 | See the server's log | `sudo journalctl -u balarm -n 100` |
 | Update to the newest code | `sudo /opt/balarm-src/deploy/update.sh` (only Balarm restarts, for a couple of seconds) |
 | Remove Balarm (keeps its data) | `sudo /opt/balarm-src/deploy/uninstall.sh` |

@@ -1,6 +1,7 @@
-"""Admin CLI for M0: provision devices, pair them, and send alarms without a phone UI.
+"""Admin CLI: set up phones, inspect pairings, and send alarms without a phone UI.
 
 Examples:
+  balarm-admin invite --server https://balarm.example.com      # set up the first phone
   balarm-admin create-device alice-pixel "Alice's Pixel" --server https://balarm.example.com --peer bob-galaxy
   balarm-admin pair alice-pixel bob-galaxy
   balarm-admin send --from alice-pixel --to bob-galaxy
@@ -45,6 +46,15 @@ def enrollment_page_link(server: str, credential: str, peers: list[str]) -> str 
     return f"{server.rstrip('/')}/enroll#" + _enrollment_query(server, credential, peers)
 
 
+def invitation_links(server: str, code: str) -> tuple[str, str | None]:
+    """(balarm:// app link, https:// page link or None). The app link opens Balarm directly;
+    the page link is tappable in messaging apps and keeps the code in the fragment, which
+    browsers never send to the server."""
+    query = urlencode({"server": server.rstrip("/"), "code": code})
+    page = f"{server.rstrip('/')}/pair#{query}" if server.startswith("https://") else None
+    return "balarm://pair?" + query, page
+
+
 def print_enrollment(server: str, credential: str, peers: list[str]) -> None:
     print("Enrollment link (shown once; treat it like a password):")
     print(enrollment_link(server, credential, peers))
@@ -59,6 +69,10 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     sub.add_parser("init-db", help="create or migrate the database")
+
+    p = sub.add_parser("invite", help="print a one-time link that sets up a phone (it pairs with no one)")
+    p.add_argument("--server", required=True, help="public base URL the phone will use")
+    p.add_argument("--hours", type=float, default=24, help="how long the link works (default 24, at most 72)")
 
     p = sub.add_parser("create-device", help="create a device and print its one-time enrollment link")
     p.add_argument("device_id")
@@ -109,6 +123,17 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.cmd == "init-db":
             print(f"database ready at {settings.db_path}")
+        elif args.cmd == "invite":
+            if not 0 < args.hours <= 72:
+                parser.error("--hours must be more than 0 and at most 72")
+            inv = service.create_invitation(conn, clock, None, int(args.hours * 3600))
+            app_link, page = invitation_links(args.server, inv["code"])
+            print(f"Setup link for one phone, usable once until {inv['expires_at']}:")
+            print(page or app_link)
+            if page:
+                print("If Balarm is installed but the link opens only a web page, use this instead:")
+                print(app_link)
+            print("That phone can then invite the other phone from the app.")
         elif args.cmd == "create-device":
             cred = service.create_device(conn, clock, args.device_id, args.display_name)
             print_enrollment(args.server, cred, args.peer)

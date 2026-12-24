@@ -6,13 +6,27 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 
-/** Minimal authenticated JSON client for the Balarm API. Blocking: call off the main thread. */
-class BackendClient(private val enrollment: LocalConfig.Enrollment) {
+/**
+ * Minimal JSON client for the Balarm API. Blocking: call off the main thread. Without a
+ * credential only the invitation endpoints work (previewing and enrolling with a code).
+ */
+class BackendClient(private val serverUrl: String, private val credential: String?) {
+    constructor(enrollment: LocalConfig.Enrollment) : this(enrollment.serverUrl, enrollment.credential)
 
     data class Response(val code: Int, val body: String) {
         val ok: Boolean get() = code in 200..299
         /** Worth retrying later: network trouble, server errors, throttling. */
         val retryable: Boolean get() = code == -1 || code == 408 || code == 429 || code >= 500
+
+        fun json(): JSONObject? = try {
+            JSONObject(body)
+        } catch (e: org.json.JSONException) {
+            null
+        }
+
+        /** The API's error code, e.g. "invalid_invitation", or null. */
+        val errorCode: String?
+            get() = json()?.optJSONObject("detail")?.optString("code")?.ifEmpty { null }
     }
 
     fun putRegistration(fid: String?, token: String?, appVersion: String, osVersion: String, model: String): Response =
@@ -39,9 +53,26 @@ class BackendClient(private val enrollment: LocalConfig.Enrollment) {
 
     fun whoAmI(): Response = request("GET", "/devices/me", null)
 
+    fun previewInvitation(code: String): Response =
+        request("POST", "/invitations/preview", JSONObject().put("code", code))
+
+    fun enroll(code: String, displayName: String): Response =
+        request("POST", "/devices/enroll", JSONObject().put("code", code).put("display_name", displayName))
+
+    fun acceptInvitation(code: String): Response =
+        request("POST", "/invitations/accept", JSONObject().put("code", code))
+
+    fun createInvitation(): Response = request("POST", "/invitations", JSONObject())
+
+    fun invitationStatus(invitationId: String): Response = request("GET", "/invitations/${encode(invitationId)}", null)
+
+    fun deletePairing(pairingId: String): Response = request("DELETE", "/pairings/${encode(pairingId)}", null)
+
+    private fun encode(segment: String): String = java.net.URLEncoder.encode(segment, Charsets.UTF_8).replace("+", "%20")
+
     private fun request(method: String, path: String, body: JSONObject?): Response {
         val conn = try {
-            URL(enrollment.serverUrl + path).openConnection() as HttpURLConnection
+            URL(serverUrl + path).openConnection() as HttpURLConnection
         } catch (e: IOException) {
             return Response(-1, e.javaClass.simpleName)
         }
@@ -49,7 +80,7 @@ class BackendClient(private val enrollment: LocalConfig.Enrollment) {
             conn.requestMethod = method
             conn.connectTimeout = 5_000
             conn.readTimeout = 10_000
-            conn.setRequestProperty("Authorization", "Bearer ${enrollment.credential}")
+            credential?.let { conn.setRequestProperty("Authorization", "Bearer $it") }
             conn.setRequestProperty("Accept", "application/json")
             if (body != null) {
                 conn.doOutput = true

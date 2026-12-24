@@ -24,6 +24,9 @@ class PushMessage:
     address: str
     data: dict[str, str]
     ttl_seconds: int
+    # "high" for alarms (lets the app start its foreground service from the background);
+    # "normal" for housekeeping such as pairing changes.
+    priority: str = "high"
 
 
 @dataclass(frozen=True)
@@ -44,12 +47,14 @@ def build_fcm_body(message: PushMessage, android_package: str) -> dict:
         raise ValueError(f"unknown address kind {message.address_kind!r}")
     if not all(isinstance(v, str) for v in message.data.values()):
         raise ValueError("FCM data values must all be strings")
+    if message.priority not in ("high", "normal"):
+        raise ValueError(f"unknown priority {message.priority!r}")
     return {
         "message": {
             message.address_kind: message.address,
             "data": message.data,
             "android": {
-                "priority": "HIGH",
+                "priority": message.priority.upper(),
                 "ttl": f"{max(0, int(message.ttl_seconds))}s",
                 "restrictedPackageName": android_package,
             },
@@ -144,7 +149,7 @@ class LogPushSender:
 
     def send(self, message: PushMessage) -> PushResult:
         log.info("[log push] would send to %s %s: %s", message.address_kind, mask(message.address), message.data)
-        return PushResult(ok=True, message_name="log/" + message.data.get("alarm_id", "?"))
+        return PushResult(ok=True, message_name="log/" + message.data.get("alarm_id", message.data.get("type", "?")))
 
 
 @dataclass
