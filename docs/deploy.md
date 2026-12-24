@@ -40,10 +40,22 @@ between 8100 and 8199 (only reachable from the droplet itself).
    README's Firebase section), named for example `balarm`. Keep the two files it gives you:
    - `google-services.json`: goes into the app build (not onto the droplet);
    - the service-account key (a `.json` file): goes onto the droplet in step 3.
+3. **A short SSH name for the droplet.** The commands below log in with `ssh balarm`. Set that up
+   once on your computer by adding this to `~/.ssh/config` (create the file if it isn't there),
+   with your droplet's IP address and login user:
+
+   ```
+   Host balarm
+       HostName 203.0.113.5
+       User you
+   ```
+
+   This keeps the droplet's address and login out of this public repository. Check it with
+   `ssh balarm uptime`.
 
 ## Step 1: look (changes nothing)
 
-Log in to the droplet (`ssh you@your-droplet`), then:
+Log in to the droplet (`ssh balarm`), then:
 
 ```sh
 sudo git clone -b m0 https://github.com/bpanait/balarm /opt/balarm-src
@@ -69,7 +81,7 @@ Read the plan it prints and answer `y`. It takes a minute or two.
 From **your computer** (not the droplet), copy the key file up:
 
 ```sh
-scp path/to/the-key.json you@your-droplet:/tmp/fcm-key.json
+scp path/to/the-key.json balarm:/tmp/fcm-key.json
 ```
 
 Then **on the droplet**:
@@ -117,7 +129,6 @@ Either person can tap **Unpair** next to the other's name at any time. Their pho
 alarms from the other at once, even offline, and the server stops sending them as soon as it hears.
 
 ## Everyday use
-## Everyday use
 
 | To… | Run on the droplet |
 |---|---|
@@ -135,7 +146,7 @@ so also keep one elsewhere now and then, or turn on DigitalOcean's droplet backu
 newest one to your computer, run this on your computer:
 
 ```sh
-ssh you@your-droplet "sudo sh -c 'cat \$(ls -1 /var/lib/balarm/backups/*.db | tail -n 1)'" > balarm-backup.db
+ssh balarm "sudo sh -c 'cat \$(ls -1 /var/lib/balarm/backups/*.db | tail -n 1)'" > balarm-backup.db
 ```
 
 (If `sudo` asks for a password over `ssh`, log in and copy it to your home folder first.)
