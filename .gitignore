@@ -16,6 +16,7 @@ local.properties
 captures/
 *.keystore
 *.jks
+*.p12
 
 # Secrets: never commit Firebase or service credentials
 google-services.json

@@ -33,7 +33,7 @@ What the app does:
 | `scripts/install-android-sdk.sh` | Installs the SDK packages used locally and in CI. |
 | `scripts/start-emulator.sh` | Creates the E2E AVD and boots it headless with bounded waits (CI). |
 | `deploy/` | Server install on a shared VPS: check, install, update, uninstall; systemd units with resource caps; Caddy or nginx site; download, invitation and enrollment pages. |
-| `docs/deploy.md` | Step-by-step guide to running the server on the droplet. |
+| `docs/deploy.md` | Step-by-step guide to running the server on the droplet, and building the signed app for the phones. |
 | `docs/phone-checklist.md` | Manual checks on the real Pixel and Samsung (M0 exit gate). |
 
 ## Tests

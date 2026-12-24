@@ -95,18 +95,52 @@ sudo systemctl start balarm
 Check it: open `https://balarm.yourdomain.com/health` in a browser. It should show
 `{"status":"ok",...}`. The first time, the certificate can take a minute.
 
-## Step 4: put the app on the download page
+## Step 4: build the app and put it on the download page
 
-The phones need the app built with your real Firebase project and signed with your own key, so
-updates install over it. That build is a separate step (a GitHub job; not set up yet). Once you
-have the file:
+The phones need the app built with your **production** Firebase project and signed with **your own
+key**. Android only installs an update over the app if it is signed with the same key, so this key
+is for keeps.
+
+**Once: make the signing key** (on your computer, in a folder outside the repository):
 
 ```sh
-sudo /opt/balarm-src/deploy/publish-apk.sh balarm-0.1.0.apk
+mkdir -p ~/balarm-release-key && cd ~/balarm-release-key
+keytool -genkeypair -storetype PKCS12 -keystore balarm-release.p12 -alias balarm \
+  -keyalg RSA -keysize 3072 -validity 10000 -dname "CN=Balarm"
+```
+
+It asks for a password. Keep the `.p12` file **and** the password somewhere safe, such as your
+password manager. If you lose either, you can't update the app any more: you would have to
+uninstall it on both phones, install a new one and pair again.
+
+**Once: give GitHub what the build needs**, as repository secrets (with the GitHub CLI, from the
+folder holding the files; or paste them under **Settings → Secrets and variables → Actions**):
+
+```sh
+gh secret set FIREBASE_PROD_GOOGLE_SERVICES_JSON -R bpanait/balarm < google-services.json
+base64 -i balarm-release.p12 | gh secret set BALARM_KEYSTORE_BASE64 -R bpanait/balarm
+gh secret set BALARM_KEYSTORE_PASSWORD -R bpanait/balarm    # type the password when asked
+gh secret set BALARM_KEY_ALIAS -R bpanait/balarm --body balarm
+```
+
+The `google-services.json` here is the **production** project's, not the test one. The build
+refuses the test project's, and a file made for another app.
+
+**Each release:** on GitHub, **Actions → Signed app → Run workflow**, with a version such as
+`0.1.0`. A few minutes later the run offers `balarm-0.1.0` to download (a zip holding the APK and
+its checksum). Its summary shows the signing certificate's fingerprint: it must be the same for
+every release. Then copy the APK up and publish it:
+
+```sh
+scp balarm-0.1.0.apk balarm:/tmp/
+ssh balarm "sudo /opt/balarm-src/deploy/publish-apk.sh /tmp/balarm-0.1.0.apk 0.1.0 && rm /tmp/balarm-0.1.0.apk"
 ```
 
 The download page at `https://balarm.yourdomain.com/` then offers it, with its SHA-256 checksum.
-Install it on both phones.
+Install it on both phones: open the page in Chrome, download, and allow Chrome to install apps
+when asked. On a Samsung, **Auto Blocker** (Settings → Security and privacy) may block it: turn it
+off for the install, then back on. Updates install the same way, over the old app, and keep the
+pairing and settings.
 
 ## Step 5: set up the phones
 
