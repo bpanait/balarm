@@ -111,12 +111,14 @@ class LocalConfig(context: Context) {
         get() = prefs.getInt(K_VOLUME_FLOOR, 80)
         set(v) { prefs.edit().putInt(K_VOLUME_FLOOR, v.coerceIn(0, 100)).apply() }
 
+    /** Off unless chosen (the design makes vibration opt-in). */
     var vibrate: Boolean
-        get() = prefs.getBoolean(K_VIBRATE, true)
+        get() = prefs.getBoolean(K_VIBRATE, false)
         set(v) { prefs.edit().putBoolean(K_VIBRATE, v).apply() }
 
+    /** The longest this phone rings for one alarm, whatever the sender asks for. */
     var maxDurationSeconds: Int
-        get() = prefs.getInt(K_MAX_DURATION, 60)
+        get() = prefs.getInt(K_MAX_DURATION, DEFAULT_MAX_DURATION)
         set(v) { prefs.edit().putInt(K_MAX_DURATION, v.coerceIn(5, 300)).apply() }
 
     var fid: String?
@@ -150,6 +152,7 @@ class LocalConfig(context: Context) {
         const val K_LAST_SYNC_OK = "last_sync_ok_ms"
         const val K_SYNC_ERROR = "sync_error"
         const val K_RECEPTION = "reception_enabled"
+        const val DEFAULT_MAX_DURATION = 60
         const val K_VOLUME_FLOOR = "volume_floor_percent"
         const val K_VIBRATE = "vibrate"
         const val K_MAX_DURATION = "max_duration_seconds"

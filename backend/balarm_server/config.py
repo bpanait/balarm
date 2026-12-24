@@ -22,7 +22,9 @@ class Settings:
     android_package: str = "io.github.bpanait.balarm"
     # How long a request stays valid. FCM TTL never exceeds the remaining validity.
     request_ttl_seconds: int = 30
-    default_duration_seconds: int = 60
+    # When the sender doesn't say: as long as allowed. The phone being rung applies its own,
+    # usually shorter, limit (1 minute unless changed in its Settings) and reports what it used.
+    default_duration_seconds: int = 120
     min_duration_seconds: int = 5
     max_duration_seconds: int = 120
     rate_limit_per_minute: int = 3

@@ -43,11 +43,16 @@ object Ringing {
     fun parse(json: JSONObject): SentAlarm {
         val events = json.optJSONArray("events")
         var reason: String? = null
+        var playing: Int? = null // seconds the phone said it will ring, which its settings may shorten
         if (events != null) {
             for (i in 0 until events.length()) {
                 val e = events.getJSONObject(i)
-                if (e.optString("type") in setOf("rejected", "playback_failed") && !e.isNull("error_code")) {
+                val type = e.optString("type")
+                if (type in setOf("rejected", "playback_failed") && !e.isNull("error_code")) {
                     reason = e.optString("error_code")
+                }
+                if (type == "playback_started" && !e.isNull("detail")) {
+                    playing = Regex("""duration_seconds=(\d+)""").find(e.optString("detail"))?.groupValues?.get(1)?.toIntOrNull()
                 }
             }
         }
@@ -55,7 +60,7 @@ object Ringing {
             id = json.getString("id"),
             status = json.optString("status"),
             senderView = json.optString("sender_view", json.optString("status")),
-            durationSeconds = json.optInt("duration_seconds", 60),
+            durationSeconds = playing ?: json.optInt("duration_seconds", 60),
             submitError = if (json.isNull("submit_error")) null else json.optString("submit_error"),
             reason = reason,
         )

@@ -105,6 +105,14 @@ class Phone:
         # Near the top of the main screen; the readiness list can be below the fold.
         self.wait_for_text(f"This phone: {device_id}")
 
+    def tap_scrolling(self, label: str) -> None:
+        """Tap `label` on the current (scrollable, dialog-free) screen, scrolling down to it."""
+        self.adb.tap(*self.adb.find_scrolling(label).center)
+
+    def open_settings(self) -> None:
+        self.tap_on_main_screen("Settings")
+        self.wait_for_text("Receive alarms")
+
     def tap_on_main_screen(self, label: str) -> None:
         """Open the main screen from the top and tap `label`, scrolling to it if needed."""
         self.launch_fresh()

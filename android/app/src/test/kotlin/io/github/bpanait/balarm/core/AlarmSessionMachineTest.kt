@@ -20,10 +20,13 @@ class AlarmSessionMachineTest {
         assertTrue(m.state is SessionState.Starting)
     }
 
-    @Test fun playbackStartedIsReported() {
+    @Test fun playbackStartedIsReportedWithTheDurationUsed() {
         val m = AlarmSessionMachine()
         m.handle(SessionEvent.Start(remote, 0))
-        assertEquals(listOf(Effect.Report("alarm-1", "playback_started")), m.handle(SessionEvent.PlaybackStarted))
+        assertEquals(
+            listOf(Effect.Report("alarm-1", "playback_started", detail = "duration_seconds=60")),
+            m.handle(SessionEvent.PlaybackStarted),
+        )
         assertTrue(m.state is SessionState.Ringing)
     }
 

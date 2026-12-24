@@ -59,7 +59,7 @@ def test_ring_submits_high_priority_data_message(paired):
     assert msg.data["type"] == "ring" and msg.data["schema_version"] == "1"
     assert msg.data["alarm_id"] == alarm["id"]
     assert (msg.data["sender_id"], msg.data["recipient_id"]) == ("alice", "bob")
-    assert msg.data["duration_seconds"] == "60"
+    assert msg.data["duration_seconds"] == "120"  # the receiving phone applies its own limit
     assert all(isinstance(v, str) for v in msg.data.values())
     lifetime = parse_iso(msg.data["expires_at"]) - parse_iso(msg.data["issued_at"])
     assert lifetime.total_seconds() == 30

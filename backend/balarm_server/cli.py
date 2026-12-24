@@ -101,7 +101,8 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("send", help="create and submit an alarm as --from")
     p.add_argument("--from", dest="sender", required=True)
     p.add_argument("--to", dest="recipient", required=True)
-    p.add_argument("--duration", type=int, default=None)
+    p.add_argument("--duration", type=int, default=None,
+                   help="seconds to ring (default: the server's maximum; the phone may stop sooner, per its settings)")
     p.add_argument("--watch", type=float, default=0, help="seconds to poll status afterwards")
 
     p = sub.add_parser("status")

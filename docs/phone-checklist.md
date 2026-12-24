@@ -39,8 +39,8 @@ core cases, plus a quiet evening or night for the idle cases.
 **From the other phone:** open Balarm and press and hold **Ring <name>** for a second. A status
 screen follows the request: *Sent* → *got it* → *Ringing on …* → *Dismissed* or *Nobody dismissed
 it*. If nothing comes back for 5 seconds it says *Still waiting…*, and after 10 seconds *Not
-confirmed* (it keeps checking, in case the report is only late). The alarm rings for 60 seconds
-unless dismissed.
+confirmed* (it keeps checking, in case the report is only late). The alarm rings for 1 minute
+unless dismissed; each phone can change that, and its loudness, in **Settings**.
 
 **From the droplet**, when you want a shorter alarm or to see every detail: find the two phones'
 IDs (they start with `d-`) with `sudo balarm-admin list-devices`, then ring the Samsung from the

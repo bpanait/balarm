@@ -61,7 +61,7 @@ object Readiness {
 
         checks += Check(
             "Reception", if (config.receptionEnabled) Level.OK else Level.WARN,
-            if (config.receptionEnabled) "On" else "Off: remote alarms are ignored",
+            if (config.receptionEnabled) "On" else "Off: remote alarms are ignored (turn it on in Settings)",
         )
 
         val notifGranted = context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED

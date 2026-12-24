@@ -5,6 +5,7 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
 import android.content.SharedPreferences
+import android.graphics.Color
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
@@ -42,7 +43,7 @@ class MainActivity : Activity() {
     private lateinit var inviteButton: Button
     private lateinit var checks: LinearLayout
     private lateinit var notice: TextView
-    private lateinit var receptionButton: Button
+    private lateinit var receivingOff: LinearLayout
     private val config by lazy { LocalConfig(this) }
 
     /** A balarm:// link awaiting the user's answer. Kept across recreation (rotation, config or
@@ -67,6 +68,20 @@ class MainActivity : Activity() {
         })
         notice = TextView(this).apply { visibility = View.GONE; setPadding(0, pad / 2, 0, pad / 2) }
         column.addView(notice)
+        receivingOff = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.rgb(0xFF, 0xF3, 0xE0))
+            setPadding(pad / 2, pad / 2, pad / 2, pad / 2)
+            addView(TextView(this@MainActivity).apply {
+                text = "Receiving is off: your paired phones can't ring this phone."
+                setTypeface(typeface, Typeface.BOLD)
+            })
+            addView(button("Turn receiving on") {
+                config.receptionEnabled = true
+                refresh()
+            })
+        }
+        column.addView(receivingOff)
 
         ringSection = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         column.addView(ringSection)
@@ -80,6 +95,7 @@ class MainActivity : Activity() {
         column.addView(header("Alarm"))
         column.addView(button("Stop alarm") { AlarmForegroundService.dismiss(this) })
         column.addView(button("Test alarm locally") { AlarmForegroundService.startLocalTest(this) })
+        column.addView(button("Settings") { startActivity(Intent(this, SettingsActivity::class.java)) })
 
         column.addView(header("Readiness"))
         checks = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -94,11 +110,6 @@ class MainActivity : Activity() {
             startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
         })
         column.addView(button("Do Not Disturb settings") { startActivity(Intent(Settings.ACTION_ZEN_MODE_PRIORITY_SETTINGS)) })
-        receptionButton = button("") {
-            config.receptionEnabled = !config.receptionEnabled
-            refresh()
-        }
-        column.addView(receptionButton)
         column.addView(button("Refresh") {
             Registration.requestPushRegistration(this)
             Registration.scheduleUpload(this)
@@ -357,7 +368,7 @@ class MainActivity : Activity() {
                 setPadding(0, 6, 0, 6)
             })
         }
-        receptionButton.text = if (config.receptionEnabled) "Turn reception off" else "Turn reception on"
+        receivingOff.visibility = if (config.enrollment() != null && !config.receptionEnabled) View.VISIBLE else View.GONE
         val store = AlarmSessionStore(this)
         val message = store.volumeRecoveryNotice
         notice.visibility = if (message != null) View.VISIBLE else View.GONE

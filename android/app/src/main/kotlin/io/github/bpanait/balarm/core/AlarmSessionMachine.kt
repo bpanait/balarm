@@ -20,7 +20,7 @@ sealed interface Effect {
     data class StartPlayback(val session: Session) : Effect
     data object StopPlayback : Effect
     data class ScheduleTimeout(val atElapsedMs: Long) : Effect
-    data class Report(val alarmId: String, val type: String, val errorCode: String? = null) : Effect
+    data class Report(val alarmId: String, val type: String, val errorCode: String? = null, val detail: String? = null) : Effect
     data object StopService : Effect
 }
 
@@ -69,7 +69,8 @@ class AlarmSessionMachine {
             SessionEvent.PlaybackStarted -> when (s) {
                 is SessionState.Starting -> {
                     state = SessionState.Ringing(s.session, s.deadlineElapsedMs)
-                    report(s.session, "playback_started")
+                    // Tell the sender how long it will ring: this phone's own limit may be shorter than asked.
+                    report(s.session, "playback_started", detail = "duration_seconds=${s.session.durationMs / 1000}")
                 }
                 else -> emptyList()
             }
@@ -106,6 +107,6 @@ class AlarmSessionMachine {
         return listOf(Effect.StopPlayback) + report(session, type, errorCode) + Effect.StopService
     }
 
-    private fun report(session: Session, type: String, errorCode: String? = null): List<Effect> =
-        if (session.isLocalTest) emptyList() else listOf(Effect.Report(session.alarmId, type, errorCode))
+    private fun report(session: Session, type: String, errorCode: String? = null, detail: String? = null): List<Effect> =
+        if (session.isLocalTest) emptyList() else listOf(Effect.Report(session.alarmId, type, errorCode, detail))
 }

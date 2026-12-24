@@ -68,7 +68,7 @@ class AlarmForegroundService : Service() {
                     handler.removeCallbacks(timeoutRunnable)
                     handler.postDelayed(timeoutRunnable, (effect.atElapsedMs - SystemClock.elapsedRealtime()).coerceAtLeast(0))
                 }
-                is Effect.Report -> EventOutbox.enqueue(this, effect.alarmId, effect.type, effect.errorCode)
+                is Effect.Report -> EventOutbox.enqueue(this, effect.alarmId, effect.type, effect.errorCode, effect.detail)
                 Effect.StopService -> {
                     handler.removeCallbacks(timeoutRunnable)
                     stopForeground(STOP_FOREGROUND_REMOVE)
